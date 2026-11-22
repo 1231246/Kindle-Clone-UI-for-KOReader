@@ -373,7 +373,6 @@ function WarmthPage:init()
     self:layout()
 end
 
--- A swipe down from the top edge opens the drawer here too (like the arrow does).
 function WarmthPage:onSwipeWarmth(_ev, ges)
     local pos = ges.pos
     if pos and ges.direction == "south"
@@ -396,7 +395,6 @@ function WarmthPage:layout()
         row.title = TextWidget:new{ text = title, face = self.title_face, bold = true }
         row.line_h = row.title:getSize().h
         if row.title:getSize().w > avail then
-            -- long (translated) options wrap onto more lines instead of running off screen
             row.title:free()
             row.title = TextBoxWidget:new{ text = title, face = self.title_face, bold = true, width = avail }
         end
@@ -884,8 +882,6 @@ function WarmthPage:onCloseWidget()
     UIManager:setDirty("all", "ui")
 end
 
--- On short screens (landscape phones, desktop windows) the page would not fit: it is
--- then built and painted at a reduced size so that all of it stays reachable.
 local build_page = WarmthPage.init
 function WarmthPage:init()
     self.scale_k = 1

@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "ja".
 return {
     ["OK"] = "OK",
     ["OPDS catalog"] = "OPDSカタログ",
@@ -220,7 +219,6 @@ return {
     __months_short = { "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月" },
     __date = "{Y}年{month}{d}日",
     __date_short = "{Y}年{month}{d}日",
-    -- Тексты самого KOReader (меню строки состояния), которых нет в его переводе на этот язык.
     ["Anchors the width of the progress bar at the selected minimum."] = "進捗バーの幅を、選択した最小幅に固定します。",
     ["Item max width"] = "項目の最大幅",
     ["Lock width at minimum"] = "最小幅で固定",

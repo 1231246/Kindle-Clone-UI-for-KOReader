@@ -53,8 +53,6 @@ local POSITION_OPTIONS = {
 }
 
 local TopBar = {}
--- Panel is defined further down; More (the ⋮ menu of the open book) needs it already,
--- so it is declared here (without this, "Open standard KOReader menu" in a book crashed).
 local Panel
 
 local function textItem(face, text_func)
@@ -502,7 +500,6 @@ function More.dropdown(area, buttons, keep_open)
     return dropdown
 end
 
--- Текст строки «назад»: стрелка и название того меню, в котором мы сейчас.
 function More.backLabel(title)
     local arrow = require("kcui/i18n").rtl() and "›" or "‹"
     return arrow .. "  " .. (title or "")
@@ -590,15 +587,8 @@ function More.showPluginProgress(ui, area, back)
     dropdown = More.dropdown(area, rows, true)
 end
 
--- Родные меню KOReader («Alternative», «KOReader's bar») в стиле плагина.
---
--- Пункты KOReader (с галочками, вложенными списками, окнами настройки)
--- превращаются в такой же выпадающий список, как у «Plugin's bar».
--- root = { title = "...", items = { пункты KOReader }, back = function() ... end }
--- Вложенные списки открываются на месте; строка «‹ Название» сверху ведёт назад.
--- Длинные списки делятся на страницы (нижняя строка «Страница N из M» листает).
-local MENU_ROW_H = 40  -- ориентир высоты строки (условные единицы плагина)
-local MENU_LINE_H = 14 -- высота разделительной линии
+local MENU_ROW_H = 40
+local MENU_LINE_H = 14
 
 function More.showMenu(ui, area, root)
     local current = root
@@ -621,8 +611,6 @@ function More.showMenu(ui, area, root)
         end
     end
 
-    -- Текст пункта (бывает готовым или считается функцией).
-    -- (тексты KOReader без его перевода берутся из каталога плагина, см. I18n.native)
     local function textOf(item)
         if item.text_func then
             local ok, value = pcall(item.text_func)
@@ -646,7 +634,6 @@ function More.showMenu(ui, area, root)
         end
     end
 
-    -- Один пункт KOReader -> одна кнопка выпадающего списка.
     local function buttonFor(item)
         local button = {
             text = I18n.native(item.text),
@@ -685,7 +672,6 @@ function More.showMenu(ui, area, root)
             end
             local callback = item.callback_func and item.callback_func() or item.callback
             if not callback then return end
-            -- Пункты KOReader ждут «touchmenu_instance»: даём им свой, с теми же методами.
             local ok, err = pcall(callback, proxy)
             if not ok then return fail(err) end
             if item.checked or item.checked_func then
@@ -697,9 +683,6 @@ function More.showMenu(ui, area, root)
             end
         end
 
-        -- Долгое нажатие (как в родном меню KOReader). Всё считается только В МОМЕНТ
-        -- долгого нажатия: у некоторых пунктов (например «Custom text») «подсказка» на самом
-        -- деле открывает окно ввода, поэтому заранее её вызывать нельзя.
         if item.hold_callback or item.hold_callback_func or item.help_text or item.help_text_func then
             button.hold_callback = function()
                 local ok, err = pcall(function()
@@ -718,7 +701,6 @@ function More.showMenu(ui, area, root)
         return button
     end
 
-    -- Во сколько раз пункт выше обычной строки: длинный текст переносится на 2–3 строки.
     local function rowWeight(item)
         local ok, weight = pcall(Toolbar.Dropdown.rowWeight, textOf(item) or "", {
             chevron = item.sub_item_table ~= nil or item.sub_item_table_func ~= nil,
@@ -727,7 +709,6 @@ function More.showMenu(ui, area, root)
         return ok and type(weight) == "number" and weight or 1
     end
 
-    -- Делит пункты на страницы, чтобы строки не становились слишком мелкими.
     local function paginate(items, budget)
         local pages, page, used = {}, {}, 0
         for _i, item in ipairs(items) do
@@ -752,11 +733,9 @@ function More.showMenu(ui, area, root)
         end
 
         local available = Screen:getHeight() - U(20) - anchor_top - 2 * (U(1.5) + U(6))
-        -- строка «назад» (её название тоже бывает длинным) и линия под ней
         local fixed = U(MENU_ROW_H) * rowWeight({ text = More.backLabel(current.title) }) + U(MENU_LINE_H)
         local pages = paginate(items, available - fixed)
         if #pages > 1 then
-            -- нужна ещё нижняя строка «Страница N из M»
             pages = paginate(items, available - fixed - U(MENU_LINE_H) - U(MENU_ROW_H))
         end
         local page = math.max(1, math.min(current.page or 1, math.max(1, #pages)))
@@ -783,7 +762,6 @@ function More.showMenu(ui, area, root)
         return rows
     end
 
-    -- Перерисовывает список на месте (после нажатия, перехода, смены страницы).
     rebuild = function()
         if closed or not dropdown then return end
         local ok, err = pcall(function()
@@ -820,12 +798,9 @@ function More.showMenu(ui, area, root)
     if not ok then fail(err) end
 end
 
--- Главное меню «Строка состояния (верх/низ)».
 function More.showProgress(ui, area, panel)
     local footer = ui.view and ui.view.footer
 
-    -- Если меню почему-то пропало (пересоздание footer после крэша и т.п.) —
-    -- пересобираем его на месте.
     local koreader_menu = footer and footer._kcui_status_bar_menu
     if footer and not koreader_menu then
         local ReaderFooter = require("apps/reader/modules/readerfooter")
@@ -835,14 +810,11 @@ function More.showProgress(ui, area, panel)
     end
 
     local alt = footer and footer._kcui_alt_status_bar
-    -- Если альтернативная строка тоже пропала — спрашиваем напрямую.
     if not alt and ui.crelistener and ui.crelistener.getAltStatusBarMenu then
         local ok, menu = pcall(ui.crelistener.getAltStatusBarMenu, ui.crelistener)
         if ok and menu then alt = menu end
     end
 
-    -- Список остаётся открытым (keep_open), пока вы сами его не закроете,
-    -- поэтому переходы в другие меню закрывают его вручную.
     local dropdown
     local function openNext(action)
         return function()
@@ -856,7 +828,6 @@ function More.showProgress(ui, area, panel)
 
     local rows = {}
 
-    -- Строка «назад»: возвращает в предыдущее меню («три точки»).
     if panel then
         table.insert(rows, { {
             text = More.backLabel(_("Status bar (top & bottom)")),
@@ -976,8 +947,6 @@ function More.show(ui, panel, area)
         {},
     }
     table.insert(buttons, { { text = _("Status bar (top & bottom)"), chevron = true, callback = function() More.showProgress(ui, area, panel) end } })
-    -- Не используем action() (leave + run сразу): на Android это даёт destroyed mutex в HWUI.
-    -- Сначала закрываем только dropdown (close_first), панель reader закрываем позже внутри showNativeMenu.
     table.insert(buttons, { {
         text = _("Open standard KOReader menu"),
         callback = function()
@@ -987,8 +956,6 @@ function More.show(ui, panel, area)
     if Device:hasKeys() then
         table.insert(buttons, action(_("Turn off touchscreen"), More.disableTouch))
     end
-    -- Тексты, которые дал сам KOReader («Reading ✓», «Collections…»): если у него нет
-    -- перевода на этот язык, берём перевод из каталога плагина.
     for _i, row in ipairs(buttons) do
         for _j, button in ipairs(row) do
             if type(button.text) == "string" then button.text = I18n.native(button.text) end
@@ -1281,7 +1248,6 @@ function Panel:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = w, h = h }
     self.kcui_drawer = self.kind == "quick"
     if self.kind == "quick" then
-        -- Always the same full header (title + time + battery), both in library and in book
         self.top = TopBar.expanded(self.ui, function() return self end)
     else
         self.top = TopBar.home(self.ui, function() return self end, true)
@@ -1634,7 +1600,6 @@ function Panel:buildActions()
         widget:free()
         return tw
     end
-    -- A long label goes on two lines (split at a space).
     local function split(label, max_w)
         local first, rest = label, nil
         if textWidth(label) > max_w then
@@ -1650,8 +1615,6 @@ function Panel:buildActions()
         end
         return first, rest
     end
-    -- One common (smaller) font for all tiles when a single word is still too wide:
-    -- without it the label would be cut with an ellipsis.
     local ratio = 1
     for _i, action in ipairs(self.actions) do
         local label = type(action.label) == "function" and action.label() or action.label
@@ -1865,8 +1828,6 @@ function Panel:onCloseWidget()
     end)
 end
 
--- Окно изменили в размере (или повернули экран): панель строится заново под новые размеры,
--- не закрываясь (без закрытия и повторного открытия окна).
 Common.Resize.rebuild(Panel, function(self)
     if self.follow_auto then
         UIManager:unschedule(self.follow_auto)
@@ -1890,9 +1851,6 @@ function Panel.isDrawerShown()
     return false
 end
 
--- "All settings" (button of the top curtain and item of the three-dots menu of the library):
--- a separate window with the list of settings, built from the items of KOReader's own menu
--- (see kcui/settings.lua). The same window works in the library and inside a book.
 function Panel.showSettings(ui)
     ui = ui or require("apps/reader/readerui").instance
         or require("apps/filemanager/filemanager").instance
@@ -1900,10 +1858,6 @@ function Panel.showSettings(ui)
     require("kcui/settings").show(ui)
 end
 
--- The ordinary KOReader menu with its tabs (from the three-dots menu in library and in a book).
--- На Android закрытие панелей + сразу новое меню даёт "destroyed mutex" в HWUI (SIGABRT).
--- Поэтому reader-панель не закрываем (меню открывается поверх), и на время показа
--- отключаем наше оформление TouchMenu — чистый оригинальный вид KOReader.
 function Panel.showNativeMenu(ui, panel)
     ui = ui or require("apps/reader/readerui").instance
         or require("apps/filemanager/filemanager").instance
@@ -1934,7 +1888,6 @@ function Panel.showNativeMenu(ui, panel)
         end
     end
 
-    -- Только ждём закрытия dropdown; reader-панель не трогаем.
     UIManager:nextTick(open)
 end
 
@@ -1999,21 +1952,18 @@ function Panel.install()
     end
 
     local ReaderMenu = require("apps/reader/modules/readermenu")
-    -- Сохраняем оригинальные методы, чтобы «Открыть стандартное меню KOReader» работало без краша.
     Panel._orig_reader_onShowMenu = ReaderMenu.onShowMenu
     Panel._orig_reader_onTapShowMenu = ReaderMenu.onTapShowMenu
     Panel._orig_reader_onSwipeShowMenu = ReaderMenu.onSwipeShowMenu
 
     ReaderMenu.onSwipeShowMenu = function(menu, ges)
         if ges.direction == "south" then
-            -- Swipe down → quick-settings curtain (same look as in library)
             Panel.showQuick(menu.ui)
             menu.ui:handleEvent(Event:new("HandledAsSwipe"))
             return true
         end
     end
     ReaderMenu.onTapShowMenu = function(menu, ges)
-        -- Tap in the book → normal reader top/bottom chrome (was broken by previous fix)
         UIManager:show(Panel:new{ ui = menu.ui, kind = "reader", opening = ges and ges.start_pos })
         return true
     end

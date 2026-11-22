@@ -1,22 +1,10 @@
--- Self-contained localization for Kindle Clone UI.
---
--- Every text of the plugin is translated by its own catalogs in kcui/l10n/<language>.lua
--- (one file per KOReader interface language), so the plugin looks right even when
--- KOReader's own translation files do not know its strings. Whatever a catalog does
--- not contain falls back to KOReader's gettext and finally to the English original.
---
--- Besides the texts, a catalog carries the data needed to write a date in that
--- language: __months (full names, in the form used inside a date), __months_short
--- and __date / __date_short (patterns with {d} {month} {Y} placeholders).
 
 local gettext = require("gettext")
 
 local I18n = {}
 
-local catalogs = {}   -- language code -> catalog table (false when there is none)
+local catalogs = {}
 
--- Catalogs are read by path, so this module also works where the plugin folder
--- is not on package.path yet (for example while KOReader reads _meta.lua).
 local ROOT = debug.getinfo(1, "S").source:match("^@(.*)/kcui/i18n%.lua$")
 
 local function load(code)
@@ -31,12 +19,10 @@ local function load(code)
     return catalogs[code]
 end
 
--- The code of the language KOReader currently uses ("C" is English).
 function I18n.lang()
     return gettext.current_lang or "C"
 end
 
--- Catalog of the current language; "ru_RU" also tries "ru".
 local function catalog()
     local code = I18n.lang()
     if code == "C" or code == "en" then return nil end
@@ -54,9 +40,6 @@ local function translate(ctx, msgid)
     return gettext(msgid)
 end
 
--- Plural texts. A catalog lists the forms of a text in __plurals[singular]; with a
--- single form that form is used for every number (e.g. "Items: %1"), otherwise the
--- form is picked with KOReader's plural rule of the current language.
 local function plural(msgid, msgid_plural, n)
     local cat = catalog()
     local forms = cat and cat.__plurals and cat.__plurals[msgid]
@@ -79,12 +62,7 @@ function I18n.pgettext(ctx, msgid)
     return translate(ctx, msgid)
 end
 
--- Тексты самого KOReader (меню «Строка состояния» и т.п.), которых нет в его переводе
--- на этот язык и которые поэтому остаются английскими: ищем их в каталоге плагина.
--- Работает и для текстов с подставленными значениями: «Font size: 36» находится
--- по шаблону «Font size: %1», а в переводе значение ставится на место %1.
--- Если у KOReader перевод есть, текст уже не английский, ничего не находится и он остаётся как был.
-local native_templates = {} -- код языка -> список шаблонов
+local native_templates = {}
 
 local function templatesOf(cat, code)
     local list = native_templates[code]
@@ -108,13 +86,10 @@ local function templatesOf(cat, code)
     return list
 end
 
--- Украшения, которые KOReader дописывает к тексту пункта: галочка «✓», многоточие,
--- пробелы и невидимые метки направления письма. Перевод ищется для самого текста
--- без них, а потом они возвращаются на место («Reading  ✓» -> «Читаю  ✓»).
 local DECOR = {
-    "\226\156\147",                                   -- ✓
-    "\226\128\166", "...",                            -- … и ...
-    "\226\128\142", "\226\128\143",                  -- LRM, RLM
+    "\226\156\147",
+    "\226\128\166", "...",
+    "\226\128\142", "\226\128\143",
     "\226\128\170", "\226\128\171", "\226\128\172", "\226\128\173", "\226\128\174",
     "\226\129\166", "\226\129\167", "\226\129\168", "\226\129\169",
     "\194\160", " ", "\t",
@@ -157,13 +132,10 @@ function I18n.native(text, _decor_done)
     end
     for _i, template in ipairs(templatesOf(cat, I18n.lang())) do
         local found = { text:match(template.pattern) }
-        -- Шаблон, который начинается с подстановки («%1 selected»), подходит только к короткому
-        -- значению без пробелов (число, «Dot»): иначе он ломает длинные английские фразы.
         if #found > 0 and template.leading and (found[1] == "" or found[1]:find("%s")) then found = {} end
         if #found > 0 then
             return (template.text:gsub("%%(%d)", function(n)
                 for index, number in ipairs(template.order) do
-                    -- подставляемое значение тоже переводим («Dot (·)» в «Item separator: %1»)
                     if number == tonumber(n) then return I18n.native(found[index]) end
                 end
             end))
@@ -172,29 +144,23 @@ function I18n.native(text, _decor_done)
     return text
 end
 
--- Languages written right to left (the interface is mirrored for them).
 function I18n.rtl()
     local ok, BD = pcall(require, "ui/bidi")
     return ok and BD.mirroredUILayout() or false
 end
 
--- Scripts that stay readable only at larger sizes: text in them may shrink less.
 local SMALLEST_RATIO = {
     ja = 0.86, zh_CN = 0.86, zh_TW = 0.86, ko_KR = 0.86,
     ar = 0.82, fa = 0.82, he = 0.84, hi = 0.84, ka = 0.84, el = 0.8,
 }
 
--- How far a single line of text may shrink (fraction of its normal size) before
--- it is shortened with an ellipsis or wrapped instead.
 function I18n.minRatio()
     return SMALLEST_RATIO[I18n.lang()] or SMALLEST_RATIO[(I18n.lang():match("^(%a+)_") or "")] or 0.72
 end
 
--- English fallbacks for dates.
 local EN_MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 local EN_SHORT = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 
--- "November 11, 2026" in the current language; short = abbreviated month.
 function I18n.date(seconds, short)
     local t = os.date("*t", seconds)
     local cat = catalog()

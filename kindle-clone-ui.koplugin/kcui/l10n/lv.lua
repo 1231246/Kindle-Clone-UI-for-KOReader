@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "lv".
 return {
     ["OK"] = "Labi",
     ["OPDS catalog"] = "OPDS katalogs",
@@ -220,7 +219,6 @@ return {
     __months_short = { "janv.", "febr.", "marts", "apr.", "maijs", "jūn.", "jūl.", "aug.", "sept.", "okt.", "nov.", "dec." },
     __date = "{Y}. gada {d}. {month}",
     __date_short = "{Y}. gada {d}. {month}",
-    -- Тексты самого KOReader (меню строки состояния), которых нет в его переводе на этот язык.
     ["Anchors the width of the progress bar at the selected minimum."] = "Fiksē progresa joslas platumu izvēlētajā minimumā.",
     ["Item max width"] = "Elementa maksimālais platums",
     ["Lock width at minimum"] = "Fiksēt platumu minimumā",

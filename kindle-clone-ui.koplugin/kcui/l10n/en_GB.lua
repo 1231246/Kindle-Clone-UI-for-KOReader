@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "en_GB".
 return {
     ["Change color"] = "Change colour",
     ["Text color"] = "Text colour",

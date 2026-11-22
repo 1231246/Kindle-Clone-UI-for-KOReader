@@ -1,14 +1,6 @@
--- Перенос короткого текста пункта меню на несколько строк (вместо обрезки многоточием).
---
--- Модуль ничего не знает про KOReader: ширину текста ему даёт функция measure(строка),
--- поэтому его можно проверять отдельно (см. тест в отчёте). Работает с UTF-8:
---  * обычный текст переносится по пробелам;
---  * китайский / японский / корейский (между словами нет пробелов) — по знакам;
---  * слово, которое само длиннее строки, режется по буквам.
 
 local TextFit = {}
 
--- Разбивает строку на символы UTF-8.
 local function chars(text)
     local out = {}
     for ch in text:gmatch("[\1-\127\194-\244][\128-\191]*") do
@@ -26,23 +18,20 @@ local function codepoint(ch)
     return 0x10000
 end
 
--- Знаки, после каждого из которых можно перенести строку (пробелов между словами нет).
 local function breakable(cp)
-    return (cp >= 0x2E80 and cp <= 0x9FFF)   -- иероглифы, кана, знаки CJK
-        or (cp >= 0xAC00 and cp <= 0xD7AF)   -- корейский
+    return (cp >= 0x2E80 and cp <= 0x9FFF)
+        or (cp >= 0xAC00 and cp <= 0xD7AF)
         or (cp >= 0xF900 and cp <= 0xFAFF)
-        or (cp >= 0xFF00 and cp <= 0xFFEF)   -- полноширинные знаки
+        or (cp >= 0xFF00 and cp <= 0xFFEF)
         or cp >= 0x20000
 end
 
--- Знаки, которые нельзя оставлять в начале новой строки (точка, запятая, закрывающая скобка).
 local CLOSING = {
     [0x3001] = true, [0x3002] = true, [0x300D] = true, [0x300F] = true, [0x3011] = true,
     [0xFF01] = true, [0xFF09] = true, [0xFF0C] = true, [0xFF0E] = true, [0xFF1A] = true,
     [0xFF1B] = true, [0xFF1F] = true,
 }
 
--- Список «кусочков»: слово с пробелом после него, либо один знак CJK.
 function TextFit.tokens(text)
     local tokens, cur = {}, ""
     for _i, ch in ipairs(chars(text)) do
@@ -78,10 +67,6 @@ local function trim(s)
     return (s:gsub("%s+$", ""))
 end
 
--- Делит text на строки шириной не больше cap (ширину считает measure).
--- Строк не больше max_lines: всё, что не поместилось, остаётся в последней строке.
--- Возвращает список строк и признак truncated — последняя строка всё ещё шире cap
--- (тогда её придётся обрезать).
 function TextFit.wrap(text, measure, cap, max_lines)
     local tokens = TextFit.tokens(text)
     local lines, line = {}, ""
@@ -92,12 +77,11 @@ function TextFit.wrap(text, measure, cap, max_lines)
             line = line .. token
             i = i + 1
         elseif #lines >= max_lines - 1 then
-            break -- последняя разрешённая строка: остаток уйдёт в неё целиком
+            break
         elseif line ~= "" then
             lines[#lines + 1] = trim(line)
             line = ""
         else
-            -- одно слово длиннее строки: режем по буквам
             local cs, piece, used = chars(token), "", 0
             for k, ch in ipairs(cs) do
                 if piece == "" or measure(piece .. ch) <= cap then

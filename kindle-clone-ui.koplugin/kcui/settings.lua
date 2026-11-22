@@ -1,10 +1,3 @@
--- Окно «Настройки»: список настроек в стиле плагина.
---
--- Сразу открывается содержимое вкладки «Настройки» родного меню KOReader
--- (Подсветка, Ночной режим, Сеть, Экран и т. д.). Вложенные меню открываются
--- следующим списком, стрелка вверху ведёт на уровень назад (на первом уровне
--- закрывает окно). Стрелок у самих пунктов нет. Пункты не копируются и не
--- переписываются: окно вызывает их собственные функции KOReader.
 
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
@@ -29,7 +22,6 @@ local U = Common.U
 
 local ICONS = debug.getinfo(1, "S").source:match("^@(.*)/kcui/settings%.lua$") .. "/icons"
 
--- Названия вкладок родного меню (у самих вкладок есть только значок).
 local TITLES = {
     ["appbar.filebrowser"] = _("Library"),
     ["appbar.navigation"] = _("Navigation"),
@@ -40,7 +32,7 @@ local TITLES = {
     ["appbar.menu"] = _("Navigate"),
 }
 
-local MAX_LINES = 4 -- длиннее пункт не бывает; остальное обрезается многоточием
+local MAX_LINES = 4
 
 local Window = InputContainer:extend{
     name = "kcui_settings",
@@ -48,7 +40,6 @@ local Window = InputContainer:extend{
     ui = nil,
 }
 
--- Сообщение об ошибке вместо вылета KOReader.
 local function report(err)
     logger.warn("KindleCloneUI settings:", err)
     UIManager:show(InfoMessage:new{ text = tostring(err), timeout = 6 })
@@ -69,7 +60,6 @@ local function itemText(item)
     if type(text) ~= "string" then
         text = text ~= nil and tostring(text) or ""
     end
-    -- тексты KOReader без его перевода берём из каталога плагина (если там есть)
     return I18n.native(text)
 end
 
@@ -89,16 +79,13 @@ local function paginate(rows, room)
     return pages
 end
 
--- Размеры и шапка под текущий экран (вызывается и при открытии, и при изменении размера окна).
 function Window:layout()
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     if not self.dimen then
         self.dimen = Geom:new{ x = 0, y = 0, w = sw, h = sh }
     else
-        -- тот же объект: жесты ссылаются на него
         self.dimen.w, self.dimen.h = sw, sh
     end
-    -- список занимает всю ширину окна
     self.x0, self.cw = 0, sw
     self.rtl = Common.Mirror.active()
     self.pad = U(21.27)
@@ -135,18 +122,10 @@ function Window:init()
     self.built = true
 end
 
--- Первый уровень: сразу содержимое вкладки «Настройки» родного меню KOReader
--- (без промежуточного списка вкладок). Если такой вкладки вдруг нет —
--- запасной вариант: список всех вкладок.
--- Порядок разделов первого уровня. У KOReader «Яркость» и «Ночной режим» лежат отдельно от
--- «Экрана», а разделы идут вперемешку («Сеть» рядом с «Экраном»). Здесь «Яркость» и «Ночной
--- режим» переехали внутрь «Экрана», а разделы стоят по смыслу: экран, управление, чтение,
--- затем сеть, язык и устройство.
 local ROOT_ORDER = { "screen", "taps_and_gestures", "navigation", "document", "network", "language", "device" }
 local SCREEN_ITEMS = { "frontlight", "night_mode" }
 
 local function copyItem(item)
-    -- копия: список KOReader остаётся как был (его же показывает стандартное меню)
     local copy = {}
     for key, value in pairs(item) do copy[key] = value end
     copy.separator = nil
@@ -172,7 +151,6 @@ local function arrange(items)
             listed[item] = true
             local entry = copyItem(item)
             if id == "screen" and #moved > 0 then
-                -- «Яркость» и «Ночной режим» идут в начале раздела «Экран»
                 local original, extra = item, moved
                 entry.sub_item_table = nil
                 entry.sub_item_table_func = function()
@@ -188,9 +166,7 @@ local function arrange(items)
             table.insert(result, entry)
         end
     end
-    -- нет раздела «Экран» (на таком устройстве его не бывает): пункты остаются сверху
     for index = #moved, 1, -1 do table.insert(result, 1, moved[index]) end
-    -- пункты, которых здесь нет (их добавили другие плагины), остаются в конце, в прежнем порядке
     for _i, item in ipairs(items) do
         if type(item) == "table" and not listed[item] then table.insert(result, copyItem(item)) end
     end
@@ -226,7 +202,6 @@ function Window:current()
     return self.stack[#self.stack]
 end
 
--- Объект, который KOReader передаёт пунктам меню как «touchmenu_instance».
 function Window:proxy()
     if self._proxy then return self._proxy end
     local window = self
@@ -269,8 +244,6 @@ end
 function Window:makeRow(item)
     local text = itemText(item)
     if text == "" then return nil end
-    -- «Подсветка» открывает окно с ползунком «Яркость»: называем пункт так же,
-    -- как у Kindle и как ползунок внутри («Яркость»), чтобы слова не расходились.
     if text == require("gettext")("Frontlight") then
         text = _("Brightness")
     end
@@ -304,7 +277,7 @@ function Window:makeRow(item)
         row.box = image(ICONS .. (row.checked and "/checkbox-selected.svg" or "/checkbox-unselected.svg"), U(18), U(18))
         left = left + row.box:getSize().w + gap
     end
-    local right = 0 -- стрелок у пунктов со вложенными списками нет
+    local right = 0
     row.left = left
     row.text_w = math.max(U(60), self.cw - 2 * self.pad - left - right)
 
@@ -334,18 +307,15 @@ function Window:makeRow(item)
     table.insert(row.widgets, widget)
     row.text_h = widget:getSize().h
     row.h = math.max(self.min_row, row.text_h + 2 * self.v_pad)
-    -- все разделительные линии одинаковые: пометки «separator» из KOReader не используются
     row.separator = false
     return row
 end
 
--- Строит заново заголовок, строки и страницы текущего уровня.
 function Window:rebuild(page)
     self:freeRows()
     local Toolbar = require("kcui/toolbar")
     if self.header then pcall(function() self.header:free() end) end
     local level = self:current()
-    -- стрелка слева есть всегда: на первом уровне она закрывает окно
     self.header = Toolbar.titleHeader(self.cw, level.title, nil, function() end)
     self.header_h = self.header:getSize().h
     self.body_y = self.top_h + self.header_h
@@ -426,14 +396,11 @@ function Window:onResume()
     if self.top then self.top:handleEvent(Event:new("Resume")) end
 end
 
--- Окно изменили в размере (или повернули экран): тот же список, тот же уровень и страница.
 Common.Resize.rebuild(Window, function(self)
     if self.closed then return end
     self:layout()
     self:rebuild(self.page)
 end)
-
--- ───────────── Рисование ─────────────
 
 function Window:paintRow(bb, row, y)
     local x0, cw, pad = self.x0, self.cw, self.pad
@@ -509,15 +476,12 @@ function Window:paintTo(bb, x, y)
     self:paintPager(bb)
 end
 
--- ───────────── Нажатия ─────────────
-
 function Window:rowAt(y)
     for _i, entry in ipairs(self.visible or {}) do
         if y >= entry.top and y < entry.bottom then return entry.row end
     end
 end
 
--- Какие окна уже были на экране до нажатия (чтобы заметить новые).
 function Window:snapshot()
     local known = {}
     for _i, entry in ipairs(UIManager._window_stack) do
@@ -526,8 +490,6 @@ function Window:snapshot()
     return known
 end
 
--- Новые окна, которые открыл пункт (яркость, ввод числа и т. п.): когда такое окно
--- закроется, список настроек обновится (галочки, значения), но сам останется открытым.
 function Window:watchDialogs(known)
     local window = self
     for _i, entry in ipairs(UIManager._window_stack) do
@@ -549,13 +511,11 @@ end
 
 function Window:watchLater(known)
     self:watchDialogs(known)
-    -- окна, которые пункт показывает с небольшой задержкой
     UIManager:scheduleIn(0.4, function()
         if not self.closed then self:watchDialogs(known) end
     end)
 end
 
--- Окно ввода текста или числа для пунктов с tap_input / hold_input (как в родном меню).
 function Window:onInput(input, cancel_callback)
     local window = self
     local ok, err = pcall(function()
@@ -603,8 +563,6 @@ function Window:onInput(input, cancel_callback)
     return true
 end
 
--- Нажатие на пункт. Окно «Настройки» после этого НЕ закрывается: человек остаётся
--- в настройках (закрыть его можно стрелкой вверху или самим пунктом, если он этого хочет).
 function Window:select(row)
     local item = row.item
     if not row.enabled then return end
@@ -660,7 +618,6 @@ function Window:onTapSettings(_ev, ges)
     local pos = ges.pos
     if pos.x < self.x0 or pos.x >= self.x0 + self.cw then return true end
     if pos.y < self.top_h then
-        -- Нажатие по верхней панели / шеврону → открыть шторку с кнопками и яркостью
         require("kcui/panel").openDrawer(self.ui)
         return true
     end
@@ -696,7 +653,6 @@ end
 function Window:onSwipeSettings(_ev, ges)
     local direction = ges.direction
     if direction == "south" then
-        -- Свайп вниз → открыть верхнюю шторку (быстрые настройки с яркойстью)
         require("kcui/panel").openDrawer(self.ui)
         return true
     elseif direction == "west" then
@@ -721,8 +677,6 @@ function Window:onPageBack()
     self:setPage(self.page - 1)
     return true
 end
-
--- ───────────── Вход ─────────────
 
 local Settings = {}
 

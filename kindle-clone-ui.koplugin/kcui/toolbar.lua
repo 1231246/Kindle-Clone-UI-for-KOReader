@@ -31,11 +31,6 @@ local ROOT = debug.getinfo(1, "S").source:match("^@(.*)/kcui/toolbar%.lua$")
 local ICONS = ROOT .. "/icons/toolbar"
 local DROPDOWN_ICONS = ROOT .. "/icons"
 
--- ───────────── Текст пунктов выпадающего списка ─────────────
--- Длинный текст не обрезается многоточием «…» и шрифт не уменьшается:
--- пункт целиком переносится на 2 строки (в крайнем случае на 3) тем же шрифтом.
-
--- Несколько строк текста как один виджет.
 local WrappedText = Widget:extend{
     lines = nil,
     w = 0,
@@ -65,13 +60,10 @@ function WrappedText:free()
     self.lines = {}
 end
 
--- Строка списка из n строк текста занимает во столько раз больше места, чем обычная.
 local function rowWeight(lines)
     return 1 + 0.5 * ((lines or 1) - 1)
 end
 
--- o: size (в единицах плагина), cap (пиксели), bold, fgcolor, wrap (можно ли переносить), max_lines.
--- Возвращает виджет и число строк в нём.
 local function makeText(text, o)
     local function line_widget(str, size, max_width)
         return TextWidget:new{
@@ -87,7 +79,6 @@ local function makeText(text, o)
     if natural <= o.cap then return widget, 1 end
     widget:free()
 
-    -- Обычные пункты: шрифт ВСЕГДА одного размера; не влезло — перенос на 2 строки (в крайнем случае 3).
     if o.wrap then
         local function measure(str)
             local probe = line_widget(str, o.size)
@@ -113,7 +104,6 @@ local function makeText(text, o)
         }, #widgets
     end
 
-    -- Мелкие заголовки и пункты с доп. значком: шрифт чуть уменьшается, потом многоточие.
     local floor_size = o.size * I18n.minRatio()
     local size = o.size * math.min(1, o.cap / natural * 0.98)
     for _try = 1, 4 do
@@ -126,7 +116,6 @@ local function makeText(text, o)
     return line_widget(text, floor_size, o.cap), 1
 end
 
--- Меняет текст пункта (для пунктов, чей текст считается функцией text_func).
 local function retext(item, text)
     item.text = text
     local ok, widget = pcall(makeText, text, item.fit)
@@ -136,7 +125,6 @@ local function retext(item, text)
     end
 end
 
--- Размеры, общие для всех списков.
 local function dropdownMetrics()
     local border = U(1.5)
     local pad_x = U.compact() and U(22) or U(27)
@@ -145,10 +133,10 @@ local function dropdownMetrics()
         border = border,
         pad_x = pad_x,
         box_max = box_max,
-        text_room = box_max - 2 * border - 2 * pad_x, -- ширина под текст в самом широком списке
+        text_room = box_max - 2 * border - 2 * pad_x,
         check_size = U(16),
-        check_extra = U(16) + U(10),                  -- галочка и отступ после неё
-        chevron_extra = U(8.3) + U(20),               -- стрелка «>» и отступ перед ней
+        check_extra = U(16) + U(10),
+        chevron_extra = U(8.3) + U(20),
     }
 end
 
@@ -342,7 +330,6 @@ function Dropdown:init()
                     extra_w = extra_w + U(17)
                 end
             end
-            -- Сколько места осталось тексту именно этого пункта (после галочки, стрелки, значка).
             local cap = m.text_room - extra_w
             if compact then
                 if item.icon then cap = cap - U(11) - U(6) end
@@ -360,7 +347,6 @@ function Dropdown:init()
             }
             item.widget, item.lines = makeText(item.text, item.fit)
             if not item.small then
-                -- Пункт, перенесённый на строки, считаем во всю доступную ширину.
                 local text_w = item.lines > 1 and item.fit.cap or item.widget:getSize().w
                 max_w = math.max(max_w, text_w + extra_w)
             end
@@ -421,8 +407,6 @@ function Dropdown:init()
     end
 end
 
--- Сколько обычных строк займёт пункт с таким текстом: 1 — одна строка, 1.5 — две, 2 — три.
--- Нужно спискам, которые сами делят пункты на страницы (opts: chevron, check).
 function Dropdown.rowWeight(text, opts)
     opts = opts or {}
     local m = dropdownMetrics()
@@ -543,7 +527,6 @@ FileManager.onToggleSelectMode = function(fm, ...)
     return result
 end
 
--- Выпадающий список привязан к кнопке старой раскладки: при изменении размера окна он закрывается.
 Common.Resize.close(Dropdown)
 
 local Pill = Widget:extend{
@@ -620,8 +603,6 @@ function Toolbar.border()
 end
 
 function Toolbar.height(menu)
-    -- Always use the full-height toolbar so the search field stays a full
-    -- search bar (pill) even when browsing inside a folder.
     return U(8) + U(48.5) + U(14) + U.ceil(1)
 end
 
@@ -754,7 +735,6 @@ local function searchBar(menu, w, h, geo, on_submit, hint)
     return bar
 end
 
--- Опускает ошибку в окно сообщения, а не роняет KOReader.
 local function guarded(fn, ...)
     local ok, err = pcall(fn, ...)
     if not ok then
@@ -763,9 +743,6 @@ local function guarded(fn, ...)
     end
 end
 
--- The OPDS catalog that is built into KOReader (the "OPDS catalog" item of its own menu).
--- The plugin registers itself in the file manager under the name "opds" and the catalog
--- is opened by its onShowOPDSCatalog().
 function Toolbar.openOPDS(fm)
     local ui = FileManager.instance or fm
     local opds = (ui and ui.opds) or (fm and fm.opds)
@@ -773,10 +750,6 @@ function Toolbar.openOPDS(fm)
         guarded(opds.onShowOPDSCatalog, opds)
         return
     end
-    -- KOReader's event handler may successfully open the catalog and still return nil.
-    -- Therefore its return value cannot be used to detect whether OPDS is available.
-    -- Send the event and let KOReader's OPDS plugin handle it; otherwise we would show
-    -- a false "plugin is not available" message over an already opened catalog.
     if ui and type(ui.handleEvent) == "function" then
         ui:handleEvent(Event:new("ShowOPDSCatalog"))
     else
@@ -784,8 +757,6 @@ function Toolbar.openOPDS(fm)
     end
 end
 
--- Menu of the three dots in the library: OPDS catalog, Settings, standard KOReader menu, Exit.
--- `anchor` = { right, top, notch_x } — where the list hangs under the toolbar.
 function Toolbar.showMore(fm, anchor)
     local function Panel() return require("kcui/panel") end
     local buttons = {
@@ -844,15 +815,10 @@ function Toolbar.new(menu, w)
     local glass = icon("search.svg", U(17), U(17))
 
     local filter_x = pad
-    -- Three vertical dots to the right of the sort icon: the same picture as the ⋮ button of
-    -- the open book (icons/reader/more.svg). The dots are narrow, so the icon box is placed
-    -- such that the dots themselves (not the empty box around them) line up with the margin.
     local more = ImageWidget:new{ original_in_nightmode = false, file = DROPDOWN_ICONS .. "/reader/more.svg", width = U(26), height = U(26), alpha = true }
     local more_size = more:getSize().w
     local more_x = w - pad - math.floor(more_size * 15 / 26)
     local more_left = more_x + math.floor(more_size * 11 / 26)
-    -- On narrow screens (phones) the icons sit closer together, so that the search bar keeps
-    -- enough room for its hint; on wide screens the usual spacing is used.
     local roomy = math.max(0, math.min(1, (U.canvas() - 400) / 120))
     local spacing = U(18 + (28.5 - 18) * roomy)
     local pill_gap = U(14 + (20 - 14) * roomy)
@@ -860,7 +826,6 @@ function Toolbar.new(menu, w)
     local plus_x = sort_x - spacing - plus_size + plus_inset
     local hide_plus = in_folder and not selecting and require("kcui/library").inSeries(menu)
     local pill_x = filter_x + filter:getSize().w + spacing
-    -- without the plus button (inside a series) the search bar takes its place
     local pill_right = hide_plus and (sort_x - pill_gap) or (plus_x + plus_inset - pill_gap)
     local pill_w = pill_right - pill_x
     local close_x
@@ -882,7 +847,6 @@ function Toolbar.new(menu, w)
     pill.overlap_offset = { pill_x, top }
     local glass_x = pill_x + U(20 + (28 - 20) * roomy)
     local label_x = glass_x + glass:getSize().w + U(10 + (17 - 10) * roomy)
-    -- the hint always fits inside the pill, whatever the screen or the language
     local label = U.fitText{ text = _("Search KOReader"), fallbacks = { _("Search") }, size = 18, max_width = pill_x + pill_w - label_x - U(16 + (22 - 16) * roomy) }
 
     local layout = OverlapGroup:new{
@@ -906,7 +870,6 @@ function Toolbar.new(menu, w)
     if selecting then
         local box = U(21.27)
         local all_row, done
-        -- "Select all" and "Done" shrink until they fit between the filter icon and the check mark
         local left_limit = filter_x + filter:getSize().w + U(14)
         for _i, size in ipairs{ 15, 13.5, 12, 10.5, 9.5 } do
             local all_face = U.face("cfont", size)
@@ -928,7 +891,6 @@ function Toolbar.new(menu, w)
     elseif filtered then
         addFilterChip(layout, filtered, pill_x, top, pill_h, pill_w, place)
     else
-        -- Always show the full search bar (pill), including when inside a folder.
         table.insert(layout, pill)
         table.insert(layout, place(glass, glass_x))
         table.insert(layout, place(label, label_x))
@@ -981,7 +943,6 @@ function Toolbar.new(menu, w)
         elseif x < math.floor((sort_x + sort:getSize().w + more_left) / 2) then
             showSort(fm)
         else
-            -- Three-dots menu: OPDS catalog, Settings, standard KOReader menu, Exit
             Toolbar.showMore(fm, {
                 right = Screen:getWidth() - U(8),
                 top = self.dimen.y + h + U(4),
@@ -1191,16 +1152,12 @@ function Toolbar.titleHeader(w, title, count, on_back, on_plus, on_more)
     if on_plus or on_more then
         room = plus_x - pad - arrow_w - U(9.5) - U(20)
     else
-        -- справа нет кнопок: заголовку доступна вся ширина строки
         room = w - 2 * pad - arrow_w - ((count and count > 0) and U(9.5) or 0)
     end
     if count and count > 0 and U.textWidth(title, "cfont", 18, true) > room - label:getSize().w then
-        -- the name would be cut: the count shrinks to just the number instead
         label:free()
         label = countLabel("(" .. count .. ")")
     end
-    -- Заголовок никогда не обрезается многоточием: не влез в одну строку —
-    -- идёт в две строки чуть меньшим шрифтом.
     local name_room = room - label:getSize().w
     local name, name_lines
     local single = TextWidget:new{
@@ -1243,7 +1200,6 @@ function Toolbar.titleHeader(w, title, count, on_back, on_plus, on_more)
         table.insert(layout, group)
     end
     if multi then
-        -- две строки заголовка стоят по центру строки заголовка, стрелка остаётся на своём месте
         local text_x = group_x + (on_back and (icon + gap) or 0)
         local block_h = name:getSize().h
         local top = math.max(U(2), math.floor((h - border - block_h) / 2))

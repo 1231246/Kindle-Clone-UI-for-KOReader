@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "eu".
 return {
     ["OK"] = "Ados",
     ["OPDS catalog"] = "OPDS katalogoa",
@@ -220,7 +219,6 @@ return {
     __months_short = { "urt.", "ots.", "mar.", "api.", "mai.", "eka.", "uzt.", "abu.", "ira.", "urr.", "aza.", "abe." },
     __date = "{Y}ko {month} {d}a",
     __date_short = "{Y}ko {month} {d}a",
-    -- Тексты самого KOReader (меню строки состояния), которых нет в его переводе на этот язык.
     ["%1 Off"] = "%1 itzalita",
     ["%1 On"] = "%1 piztuta",
     ["2 decimal places (%1)"] = "2 hamartar (%1)",

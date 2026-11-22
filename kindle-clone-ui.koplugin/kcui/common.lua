@@ -22,13 +22,7 @@ local ROOT = debug.getinfo(1, "S").source:match("^@(.*)/kcui/common%.lua$")
 local REFERENCE_SCALE = math.ceil(1264 / 600 * 10000) / 10000
 local REFERENCE_DPI = 300
 
--- The layout is designed on a canvas whose short side is about 600 units wide
--- (a Kindle in portrait). Real screens are clamped so that the short side stays
--- between MIN_SHORT and MAX_SHORT units: phones get a slightly smaller UI so
--- nothing is cramped, big monitors get a bigger UI instead of a tiny one.
 local MIN_SHORT = 400
--- In landscape a phone only has a few hundred units of height, so allow a
--- somewhat smaller UI there to keep more than two list rows on screen.
 local MIN_SHORT_LANDSCAPE = 460
 local MAX_SHORT = 640
 
@@ -36,8 +30,6 @@ local Units = {}
 
 local cache_key, cache_scale
 
--- A page whose content is taller than a short screen can build and paint itself
--- at a reduced size: while `override` is set, every unit gets smaller by that factor.
 local override = 1
 
 local function scale()
@@ -58,7 +50,6 @@ local function restored(previous, ok, ...)
     return ...
 end
 
--- Runs fn(...) with all units multiplied by `factor` (restored afterwards, even on errors).
 function Units.withScale(factor, fn, ...)
     local previous = override
     override = factor
@@ -81,11 +72,6 @@ function Units.fit()
     return math.min(1, Screen:getWidth() / math.floor(600 * scale() + 0.5))
 end
 
--- Single-line text that always fits `max_width`: the font shrinks down to
--- `min_ratio` of its size first; if the text still does not fit, the shorter texts from
--- `fallbacks` are tried (in order), and only the last resort is cut with an ellipsis.
--- opts: text, size (units), name (font, default "cfont"), bold, fgcolor, max_width,
---       min_ratio, fallbacks (list of shorter texts)
 function Units.fitText(opts)
     local TextWidget = require("ui/widget/textwidget")
     local name = opts.name or "cfont"
@@ -111,14 +97,12 @@ function Units.fitText(opts)
         if natural <= max_w then return widget end
         widget:free()
         local size = math.max(opts.size * min_ratio, opts.size * max_w / natural * 0.97)
-        -- the text fits at this size (the last candidate is cut with an ellipsis anyway)
         if natural * size / opts.size <= max_w * 1.02 or index == #candidates then
             return make(text, size, max_w)
         end
     end
 end
 
--- Width of `text` in a face, used to pick one common font size for a row of labels.
 function Units.textWidth(text, name, size, bold)
     local TextWidget = require("ui/widget/textwidget")
     local widget = TextWidget:new{ text = text, face = Units.face(name or "cfont", size), bold = bold }
@@ -127,20 +111,16 @@ function Units.textWidth(text, name, size, bold)
     return w
 end
 
--- Width / height of the current screen measured in layout units.
 function Units.canvas()
     local k = scale()
     return Screen:getWidth() / k, Screen:getHeight() / k
 end
 
--- Short canvases (landscape phones) get proportionally lower list rows so that
--- more than two of them fit; every normal screen keeps the reference height.
 function Units.rowScale()
     local _, h = Units.canvas()
     return math.max(0.7, math.min(1, h / 560))
 end
 
--- "compact" = phone-like portrait canvas, "wide" = landscape / desktop canvas.
 function Units.compact()
     return (Screen:getWidth() / scale()) < 520
 end
@@ -243,64 +223,45 @@ local function retarget(face, path)
     face.realname = path
     face.is_real_bold = Font:isRealBoldFont(path)
     face.embolden_half_strength = nil
-    -- KOReader shapes text with HarfBuzz and keeps the HarfBuzz font inside the face
-    -- table (`_hb_font_data`). It was built from the OLD font file, so after the file is
-    -- swapped the text would be shaped with the old font's glyph numbers but drawn from
-    -- the new font: the letters come out as garbage. That happened in the standard
-    -- KOReader menu on devices where the menu had already drawn some text before this
-    -- plugin started. Dropping the cache makes KOReader build it again from the new
-    -- font. The cached fallback fonts are dropped for the same reason.
     face._hb_font_data = nil
     face.fallbacks = nil
     face.hash = path .. face.size
     Font.faces[face.hash] = face
-    -- The face used to be stored under the name of the old file ("NotoSans-Regular.ttf12").
-    -- KOReader looks up its first fallback font under exactly that name. Leaving the entry
-    -- there would turn the fallback into Amazon Ember as well, so every character that
-    -- Ember lacks could no longer be taken from Noto Sans. Dropping the entry lets
-    -- KOReader load the real Noto Sans again when it needs it.
     if old_hash and old_hash ~= face.hash and Font.faces[old_hash] == face then
         Font.faces[old_hash] = nil
     end
 end
 
--- Check whether the font has the glyphs needed for UI (especially Cyrillic).
--- Returns true if coverage looks good enough to safely replace system fonts.
 local function fontHasSafeCoverage(path)
     local ok, ftsize = pcall(Freetype.newFaceSize, path, 16)
     if not ok or not ftsize then
         return false
     end
 
-    -- Characters that commonly appear in KOReader menus and that cause
-    -- "кракозябры" when missing: basic Latin + Cyrillic + a few punctuation.
     local test_chars = {
-        -- Latin
-        0x0041, 0x0061, 0x0042, 0x0062, -- A a B b
-        0x0045, 0x0065, -- E e
-        -- Cyrillic (most common source of garbled text for Russian users)
-        0x0410, 0x0430, -- А а
-        0x0411, 0x0431, -- Б б
-        0x0412, 0x0432, -- В в
-        0x0414, 0x0434, -- Д д
-        0x0415, 0x0435, -- Е е
-        0x0416, 0x0436, -- Ж ж
-        0x0418, 0x0438, -- И и
-        0x041A, 0x043A, -- К к
-        0x041C, 0x043C, -- М м
-        0x041D, 0x043D, -- Н н
-        0x041E, 0x043E, -- О о
-        0x041F, 0x043F, -- П п
-        0x0420, 0x0440, -- Р р
-        0x0421, 0x0441, -- С с
-        0x0422, 0x0442, -- Т т
-        0x0423, 0x0443, -- У у
-        0x0427, 0x0447, -- Ч ч
-        0x042F, 0x044F, -- Я я
-        -- Frequent UI symbols
-        0x00AB, 0x00BB, -- « »
-        0x2013, 0x2014, -- – —
-        0x2026,         -- …
+        0x0041, 0x0061, 0x0042, 0x0062,
+        0x0045, 0x0065,
+        0x0410, 0x0430,
+        0x0411, 0x0431,
+        0x0412, 0x0432,
+        0x0414, 0x0434,
+        0x0415, 0x0435,
+        0x0416, 0x0436,
+        0x0418, 0x0438,
+        0x041A, 0x043A,
+        0x041C, 0x043C,
+        0x041D, 0x043D,
+        0x041E, 0x043E,
+        0x041F, 0x043F,
+        0x0420, 0x0440,
+        0x0421, 0x0441,
+        0x0422, 0x0442,
+        0x0423, 0x0443,
+        0x0427, 0x0447,
+        0x042F, 0x044F,
+        0x00AB, 0x00BB,
+        0x2013, 0x2014,
+        0x2026,
     }
 
     local missing = 0
@@ -314,7 +275,6 @@ local function fontHasSafeCoverage(path)
             end
         end
     else
-        -- Fallback via the underlying FreeType face
         local face = ftsize.face
         local ft2 = package.loaded["ffi/freetype"] and package.loaded["ffi/freetype"].ft2
         if face and ft2 and ft2.FT_Get_Char_Index then
@@ -335,8 +295,6 @@ local function fontHasSafeCoverage(path)
 
     ftsize:done()
 
-    -- Allow a couple of missing glyphs (rare punctuation), but not many.
-    -- If more than ~15% are missing → high risk of "кракозябры".
     local ratio = missing / total
     if ratio > 0.15 then
         logger.warn("KindleFonts: poor glyph coverage in", path,
@@ -363,18 +321,12 @@ local function applyUIFont()
         Font.regular_font_variant[bold] = regular
     end
 
-    -- Manual override still has priority.
     if G_reader_settings:isFalse("kcui_override_system_fonts") then
         logger.info("KindleFonts: system font override disabled by setting")
         return
     end
 
-    -- Automatic safety check: if the font lacks important glyphs (especially
-    -- Cyrillic), do NOT replace system fonts. This prevents "кракозябры" in
-    -- the original KOReader menus on devices where Ember coverage is incomplete.
     if not fontHasSafeCoverage(regular) then
-        -- Only for this start: the decision is NOT saved, so one failed check can never
-        -- switch the Kindle font off for good.
         logger.warn("KindleFonts: system font override skipped for this start (unsafe coverage)")
         return
     end
@@ -447,8 +399,6 @@ end
 
 local Dates = {}
 
--- A date in the current interface language: abbreviated month by default
--- ("Nov 11, 2026"), the full month name when `full` is true.
 function Dates.day(seconds, full)
     return require("kcui/i18n").date(seconds, not full)
 end
@@ -697,10 +647,6 @@ function State.saveApplied(applied)
     writeState((statePaths()), applied)
 end
 
--- Right-to-left languages. The overlays below are painted by hand, so KOReader
--- cannot mirror them on its own: the layout is drawn left-to-right into a spare
--- buffer, the buffer is flipped, and then the texts and ordinary icons are
--- painted again, unflipped, at their mirrored places (so no letter is reversed).
 local Mirror = {}
 
 local TextWidget = require("ui/widget/textwidget")
@@ -712,15 +658,11 @@ function Mirror.active()
     return ok and BD.mirroredUILayout() or false
 end
 
--- Arrows and chevrons must point the other way in a mirrored layout, so they are
--- flipped together with it; every other icon keeps its own orientation.
 local function flipsWithLayout(widget)
     local file = widget.file
     return type(file) == "string" and (file:find("chevron", 1, true) or file:find("arrow", 1, true)) ~= nil
 end
 
--- `rect` ({x, y, w, h} in the coordinates of `bb`) is the area the overlay owns; only
--- it is mirrored, so whatever lies around it (the book page) stays untouched.
 function Mirror.paint(bb, paint, rect)
     local w, h = bb:getWidth(), bb:getHeight()
     local rx, ry = rect and rect.x or 0, rect and rect.y or 0
@@ -766,13 +708,10 @@ function Mirror.paint(bb, paint, rect)
     end
 end
 
--- Overlays (Aa sheet, Go To, ...) keep a comfortable maximum width on wide
--- screens and are centred, instead of being stretched over a whole monitor.
 local Column = {}
 
 local COLUMN_MAX_UNITS = 800
 
--- x offset and width of the centred column for the current screen.
 function Column.span(max_units)
     local sw = Screen:getWidth()
     local cw = math.min(sw, Units(max_units or COLUMN_MAX_UNITS))
@@ -795,23 +734,16 @@ local function shifted(self, ges, mirror)
         copy.pos.x = rx + rw - 1 - (copy.pos.x - rx)
     end
     if outside then
-        -- a tap beside the column counts as a tap outside the overlay
         copy.pos.x = -1
         copy.pos.y = -1
     end
     return copy
 end
 
--- Makes `class` paint into the centred column and shifts its gestures into the
--- column's own coordinate system. `self.x0` / `self.cw` are set by the widget.
--- With `mirror`, right-to-left languages get a mirrored overlay.
 function Column.install(class, handlers, mirror)
     local paint = class.paintTo
     class.paintTo = function(self, bb, x, y)
         local x0 = self.x0 or 0
-        -- The view is one pixel wider than the column: KOReader's blitbuffer fills a
-        -- rectangle that is exactly as wide as its buffer in one go, ignoring the row
-        -- stride of a view, and that would spill into the neighbouring rows.
         local target = x0 > 0 and bb:viewport(x0, 0, math.min(self.cw + 1, bb:getWidth() - x0), bb:getHeight()) or bb
         local px, py = x0 > 0 and 0 or x, x0 > 0 and 0 or y
         if mirror and Mirror.active() then
@@ -830,18 +762,12 @@ function Column.install(class, handlers, mirror)
     end
 end
 
--- ───────────── Window resized / screen rotated ─────────────
--- KOReader broadcasts SetDimensions and ScreenResize when the window is resized (computer)
--- or the screen is rotated (phones, tablets, e-readers). An overlay laid out for the old
--- size would stay broken, so each overlay either rebuilds itself for the new size
--- (Resize.rebuild) or, for small pop-ups tied to a spot of the old layout, closes (Resize.close).
 local Resize = {}
 
 local function sizeKey()
     return Screen:getWidth() .. "x" .. Screen:getHeight()
 end
 
--- Both events arrive for one resize: the action runs once per new size.
 local function oncePerSize(class, action)
     local init = class.init
     class.init = function(self, ...)
@@ -858,8 +784,6 @@ local function oncePerSize(class, action)
     class.onScreenResize = handler
 end
 
--- rebuild(self) lays the widget out again for the new size. If that fails, the widget closes
--- instead of staying half-drawn.
 function Resize.rebuild(class, rebuild)
     oncePerSize(class, function(self)
         local ok, err = pcall(rebuild, self)

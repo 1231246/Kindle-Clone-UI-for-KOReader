@@ -42,9 +42,6 @@ local Widget = require("ui/widget/widget")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local _ = require("kcui/i18n").gettext
 local N_ = _.ngettext
--- Родной перевод KOReader. Им ищем пункты ЕГО меню по тексту: эти тексты обязаны совпадать
--- с теми, что показывает сам KOReader, а переводы плагина могут отличаться (особенно «Margins: %1»
--- с неразрывным пробелом во французском и «Medium» в индонезийском).
 local KO_ = require("gettext")
 local T = require("ffi/util").template
 local Common = require("kcui/common")
@@ -583,8 +580,6 @@ local KINDLE_ICONS = {
 local function restyleTabs(menu)
     local bar = menu.bar
     if not (bar and bar.icon_widgets and menu.tab_item_table) then return end
-    -- one common label size for the whole tab row: as large as the design (11)
-    -- allows, smaller only when the longest label would not fit its tab
     local label_size = 11
     for k, button in ipairs(bar.icon_widgets) do
         local tab = menu.tab_item_table[k]
@@ -768,8 +763,6 @@ local function installMainMenu()
     TouchMenu._kcui_main = true
     local orig_init = TouchMenu.init
     TouchMenu.init = function(menu, ...)
-        -- Явный запрос «стандартное меню KOReader» — без нашего оформления,
-        -- чтобы не трогать виджеты/ресурсы и не ловить destroyed mutex на Android.
         local Panel = require("kcui/panel")
         if Panel._plain_native_menu then
             return orig_init(menu, ...)
@@ -1119,12 +1112,8 @@ local function installStatusBar()
     ReaderFooter.addToMainMenu = function(footer, menu_items)
         addToMainMenu(footer, menu_items)
         addEdgesStyle(footer, menu_items)
-        -- kcui: забираем родное меню «Status bar» из главного меню KOReader.
-        -- Оно будет доступно только через наш пункт «Строка состояния (верх/низ)».
         if menu_items.status_bar then
             footer._kcui_status_bar_menu = menu_items.status_bar
-            -- Первый элемент sub_item_table — альтернативная строка состояния (верх),
-            -- добавлена в ReaderFooter:addToMainMenu при наличии crelistener.
             if footer.ui.crelistener and footer.ui.crelistener.getAltStatusBarMenu then
                 footer._kcui_alt_status_bar = menu_items.status_bar.sub_item_table[1]
             end

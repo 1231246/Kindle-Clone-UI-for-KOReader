@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "hi".
 return {
     ["OPDS catalog"] = "OPDS कैटलॉग",
     ["Exit"] = "बाहर निकलें",
@@ -220,7 +219,6 @@ return {
     __months_short = { "जन॰", "फ़र॰", "मार्च", "अप्रैल", "मई", "जून", "जुल॰", "अग॰", "सित॰", "अक्टू॰", "नव॰", "दिस॰" },
     __date = "{d} {month} {Y}",
     __date_short = "{d} {month} {Y}",
-    -- Тексты самого KOReader (меню строки состояния), которых нет в его переводе на этот язык.
     ["%1 Off"] = "%1 बंद",
     ["%1 On"] = "%1 चालू",
     ["1 decimal place (%1)"] = "1 दशमलव स्थान (%1)",

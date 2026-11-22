@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "nl_NL".
 return {
     ["OPDS catalog"] = "OPDS-catalogus",
     ["Exit"] = "Afsluiten",

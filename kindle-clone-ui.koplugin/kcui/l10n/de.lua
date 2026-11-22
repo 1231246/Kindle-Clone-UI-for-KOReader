@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "de".
 return {
     ["Details"] = "Details",
     ["OK"] = "OK",

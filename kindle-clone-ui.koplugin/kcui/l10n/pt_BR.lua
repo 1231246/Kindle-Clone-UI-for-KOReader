@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "pt_BR".
 return {
     ["Layout"] = "Layout",
     ["Manual"] = "Manual",

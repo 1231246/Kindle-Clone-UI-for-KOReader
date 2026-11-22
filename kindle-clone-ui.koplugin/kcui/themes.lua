@@ -253,17 +253,14 @@ local Sheet = InputContainer:extend{
     page = 1,
 }
 
--- Размеры, шрифты и значки под текущий экран (при открытии и при изменении размера окна).
 function Sheet:layout()
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     if not self.dimen then
         self.dimen = Geom:new{ x = 0, y = 0, w = sw, h = sh }
     else
-        -- тот же объект: жесты ссылаются на него
         self.dimen.w, self.dimen.h = sw, sh
     end
     self.x0, self.cw = Common.Column.span()
-    -- на широком экране (компьютер, телефон на боку) окно стоит в рамке, как «Перейти»
     self.framed = self.x0 > 0
     self.gap = self.framed and U(14) or 0
     self.border = U.ceil(1.5)
@@ -312,8 +309,6 @@ function Sheet:text(text, bold, face, color)
     return widget
 end
 
--- Text that has to fit a narrow column: it gets a smaller font first (as far as the
--- language allows) and is cut with an ellipsis only after that.
 function Sheet:fitted(text, face, max_w)
     local widget = self:text(text, false, face)
     local natural = widget:getSize().w
@@ -369,13 +364,11 @@ function Sheet:buildThemes()
             if entry.label:getSize().w + R(SUFFIX_GAP) + entry.suffix:getSize().w <= label_w then
                 label_w = label_w - entry.suffix:getSize().w - R(SUFFIX_GAP)
             else
-                -- a long translation of "- default" does not fit beside the name: it goes on a line of its own
                 entry.suffix_below = true
                 entry.suffix:free()
                 entry.suffix = self:fitted(_("- default"), self.italic, label_w)
             end
         end
-        -- a long theme name gets a smaller font first (as far as the language allows)
         local natural = entry.label:getSize().w
         if natural > label_w and self.face and self.face.orig_font then
             local k = math.max(require("kcui/i18n").minRatio(), label_w / natural * 0.97)
@@ -538,8 +531,6 @@ function Sheet:buildLayout()
             { size = wide, lines = rule(3, 22, 18.5, 22, 96), selected = spacing == WIDE, action = spaced(WIDE) },
         } },
     }
-    -- Reference geometry is kept whenever both columns fit; on narrow screens the
-    -- option boxes shrink together (k) and the two columns move closer.
     local function span(column)
         local width = 0
         for _i, group in ipairs(self.groups) do
@@ -554,7 +545,6 @@ function Sheet:buildLayout()
         return width
     end
     local w1, w2 = span(1), span(2)
-    -- the same widths measured the way the reference layout does (sum of rounded boxes)
     local function pixelSpan(column)
         local width = 0
         for _i, group in ipairs(self.groups) do
@@ -570,8 +560,6 @@ function Sheet:buildLayout()
     end
     local k = 1
     local lefts = { R(LAYOUT_COLUMNS[1]), R(LAYOUT_COLUMNS[2]) }
-    -- Reference behaviour: the second column slides left when the screen is narrower.
-    -- Only when that would make the columns collide do all boxes shrink together.
     local clamped = math.min(lefts[2], self.cw - lefts[1] - pixelSpan(2))
     if clamped >= lefts[1] + pixelSpan(1) + R(24) then
         lefts[2] = clamped
@@ -621,9 +609,6 @@ function Sheet:buildList()
     end
 end
 
--- Lays the tab row out. The reference geometry is used whenever it fits the
--- screen; otherwise gaps and padding shrink first and the font shrinks last, so
--- long translations and narrow phones never push a tab off the sheet.
 function Sheet:layoutTabs()
     local sw = self.cw
     local steps = {
@@ -1125,14 +1110,12 @@ function Sheet:onCloseWidget()
     UIManager:setDirty(nil, "ui", self:region())
 end
 
--- The part of the screen the sheet owns (in column coordinates), used for mirroring.
 function Sheet:mirrorRect()
     return { x = 0, y = self.top, w = self.cw, h = self.height }
 end
 
 Common.Column.install(Sheet, { "onTapSheet", "onSwipeSheet" }, true)
 
--- Окно изменили в размере (или повернули экран): та же вкладка и страница в новых размерах.
 Common.Resize.rebuild(Sheet, function(self)
     self:layout()
     self:build()
@@ -1268,7 +1251,6 @@ function NameSheet:onCloseWidget()
     UIManager:setDirty(nil, "ui", self:region())
 end
 
--- Окно изменили в размере: ввод имени отменяется, остаётся окно тем.
 Common.Resize.rebuild(NameSheet, function(self)
     UIManager:nextTick(function() self:finish() end)
 end)

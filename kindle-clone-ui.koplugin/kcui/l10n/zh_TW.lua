@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "zh_TW".
 return {
     ["OPDS catalog"] = "OPDS 目錄",
     ["Exit"] = "結束",

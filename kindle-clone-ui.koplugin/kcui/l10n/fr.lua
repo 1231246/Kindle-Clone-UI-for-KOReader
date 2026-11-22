@@ -1,4 +1,3 @@
--- Kindle Clone UI: texts and date data for KOReader language "fr".
 return {
     ["Page %1"] = "Page %1",
     ["Page %1 • %2"] = "Page %1 • %2",

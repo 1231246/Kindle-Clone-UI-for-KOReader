@@ -626,8 +626,6 @@ end
 
 function SelectionBar:layout()
     local cell_pad, width
-    -- the bar keeps its design size unless the labels (a long translation, a
-    -- narrow phone) would make it wider than the screen
     local limit = Screen:getWidth() - U(16)
     for _i, k in ipairs{ 1, 0.9, 0.8, 0.7 } do
         self.face = U.face("cfont", 16 * k)
@@ -1486,7 +1484,6 @@ function Selection.install()
     end
 end
 
--- Панели выделения привязаны к старой раскладке: при изменении размера окна они закрываются.
 Common.Resize.close(Palette)
 Common.Resize.close(SelectionBar)
 

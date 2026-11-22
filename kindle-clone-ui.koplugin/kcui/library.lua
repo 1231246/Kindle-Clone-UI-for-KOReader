@@ -606,11 +606,8 @@ end
 local function setKeys(item, details)
     local stem = (item.text or ""):gsub("%.[^.]+$", "")
     item.kcui_title = titleKey(details.title or stem)
-    -- Сортировка по автору идёт по полному имени автора (как указано в
-    -- метаданных), а не только по фамилии.
     item.kcui_author = details.authors and details.authors ~= ""
         and details.authors:lower() or nil
-    -- Реальное имя файла — используется в режиме «File name».
     local file = item.path or item.file
     local name = file and file:match("[^/]+$")
     item.kcui_filename = name and name:lower() or nil
@@ -708,8 +705,6 @@ hasMatchingBookIn = hasMatchingBook
 
 local Series = {}
 
--- Отображение по сериям отключено: книги идут в том порядке, в котором
--- их возвращает сам файловый менеджер.
 function Library.groupsSeries()
     return false
 end
@@ -1323,22 +1318,16 @@ local function placeholder(title, w, h, bg)
     }
 end
 
--- Включён ли переключатель «Show file extensions».
 local function showAllExtensions()
     return G_reader_settings:isTrue(SHOW_EXTENSIONS)
 end
 
--- Базовое отображаемое название без расширения, общее для поиска дублей
--- и для отрисовки строки.
 local function baseTitle(entry, cached)
-    -- В режиме «File name» — всегда имя файла, метаданные не используются.
     if G_reader_settings:readSetting("collate") == "kcui_filename" then
         local file = entry.file or entry.path
         local name = file and file:match("[^/]+$") or entry.text or ""
         return name:gsub("%.[^.]+$", "")
     end
-    -- В остальных режимах — название из метаданных (или имя файла, если
-    -- метаданных нет).
     local title = cached and cached.title
     if not title or title == "" then
         title = (entry.text or ""):gsub("%.[^.]+$", "")
@@ -1346,9 +1335,6 @@ local function baseTitle(entry, cached)
     return title
 end
 
--- Итоговое название для показа. Расширение добавляется, если:
---   * включён переключатель «Show file extensions» (тогда у всех книг подряд), или
---   * в этой папке есть ещё книга с таким же названием (dup[entry] == true).
 local function bookTitle(entry, cached, dup)
     local stem = baseTitle(entry, cached)
     local file = entry.file or entry.path
@@ -1361,13 +1347,7 @@ local function bookTitle(entry, cached, dup)
     return stem
 end
 
--- Группирует элементы текущей страницы по их отображаемому названию
--- (в соответствии с текущим режимом сортировки). Возвращает таблицу
--- { [item] = true } для тех, чьё название совпадает хотя бы с одной
--- другой книгой в этой папке.
 local function computeDuplicates(menu)
-    -- Если включён переключатель «Show file extensions», расширения
-    -- показываются у всех книг и искать дубли незачем.
     if showAllExtensions() then return nil end
     local groups = {}
     for _i, item in ipairs(menu.item_table) do
@@ -2043,8 +2023,6 @@ function Cell:free()
     if self.picked then self.picked:free() end
 end
 
--- Wider canvases (landscape, tablets, desktop windows) get more columns instead
--- of a few huge covers; the reference portrait canvas keeps its three.
 local function gridColumns(w)
     return math.max(GRID_COLUMNS, math.min(8, math.floor(w / U(230) + 0.5)))
 end
@@ -2287,8 +2265,6 @@ local function updatePageNumbers(menu, band_h)
         local pad = P(3)
         local arrow_inset = math.floor(P(15) * 6 / 24)
         local reserve_w = math.max(0, dots_w + 2 * space_w - arrow_inset - 3 * pad)
-        -- Five page numbers are shown when the row fits the screen; on a narrow
-        -- screen (a phone, many pages) it shows three, or just the current one.
         local available = Screen:getWidth() - U(10)
         local count = 5
         while true do
@@ -2450,8 +2426,6 @@ local function keepSearchBar(menu)
 end
 
 local function updateItems(menu, select_number, no_recalculate_dimen)
-    -- Дубли отображаемых названий в текущей папке (для добавления расширения
-    -- к одинаковым названиям). Считается один раз на страницу.
     menu._kcui_dup = computeDuplicates(menu)
     local old_dimen = menu.dimen and menu.dimen:copy()
     menu.layout = {}
@@ -2618,7 +2592,6 @@ local function collectionSection(collections, current, choose)
     return { key = "collections", title = _("Collections"), max_lines = COLLECTION_LINES, rows = { chips } }
 end
 
--- Book status names, translated by the plugin's own catalogs.
 local function statusString(status)
     if status == "all" then return _("All") end
     if status == "new" then return _("New") end
@@ -3040,7 +3013,6 @@ function Sheet:onCloseWidget()
     UIManager:setDirty(nil, "ui", self:region())
 end
 
--- Окно изменили в размере (или повернули экран): окно сортировки / фильтров строится заново.
 Common.Resize.rebuild(Sheet, function(self)
     self.dimen.w, self.dimen.h = Screen:getWidth(), Screen:getHeight()
     self.chevron:free()

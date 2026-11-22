@@ -697,7 +697,6 @@ function GoTo:onSwipeGoTo(_ev, ges)
     return true
 end
 
--- The frame in screen coordinates (the widget itself paints in column coordinates).
 function GoTo:screenFrame()
     local f = self.frame
     return Geom:new{ x = f.x + (self.x0 or 0), y = f.y, w = f.w, h = f.h }
@@ -1315,8 +1314,6 @@ function GoTo.installReturns()
     end
 end
 
--- Окно изменили в размере (или повернули экран): «Перейти» открывается заново в новых размерах
--- на той же вкладке, а мелкие окна, привязанные к старой раскладке, закрываются.
 Common.Resize.rebuild(GoTo, function(self)
     local ui, tab = self.ui, self.tab
     UIManager:nextTick(function()

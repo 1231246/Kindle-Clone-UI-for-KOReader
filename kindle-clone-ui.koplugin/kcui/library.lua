@@ -86,6 +86,7 @@ local WHITE = Blitbuffer.COLOR_WHITE
 local Books = {}
 
 local Library = {
+    GROUP_SERIES = GROUP_SERIES,
     GRID = GRID,
     LIST = LIST,
     Books = Books,
@@ -209,6 +210,10 @@ local function trimMargins(bb)
     trimmed:blitFrom(bb, 0, 0, left, top, right - left + 1, bottom - top + 1)
     bb:free()
     return trimmed
+end
+
+function Books.peek(file)
+    return open():readSetting(file)
 end
 
 function Books.get(file)
@@ -1373,8 +1378,8 @@ local function bookTitle(entry, cached)
     return title
 end
 
-local function coverImage(file, w, h)
-    local border = isDocument(file) and Size.border.thin or 0
+local function coverImage(file, w, h, framed)
+    local border = (framed or isDocument(file)) and Size.border.thin or 0
     local bb = Books.cover(file, w - 2 * border, h - 2 * border)
     if not bb then return end
     local image = ImageWidget:new{ image = bb, image_disposable = false }
@@ -1407,18 +1412,18 @@ local function fileIcon(w, h)
     }
 end
 
-local function bookCover(file, title, cached, w, h, bg, box_h)
-    local image = cached and coverImage(file, w, h)
+local function bookCover(file, title, cached, w, h, bg, box_h, framed)
+    local image = cached and coverImage(file, w, h, framed)
     if image then return image end
     if cached and Books.tracked(file) then return placeholder(title, w, box_h or h, bg) end
     return fileIcon(w, box_h or h)
 end
 
-function Series.cover(series, w, h, bg, box_h)
+function Series.cover(series, w, h, bg, box_h, framed)
     local first = series.files[1]
     local cached = Books.get(first.path)
     local lines = stackLines(w)
-    local cover = bookCover(first.path, bookTitle(first, cached), cached, w, h - lines.h, bg, box_h and box_h - lines.h)
+    local cover = bookCover(first.path, bookTitle(first, cached), cached, w, h - lines.h, bg, box_h and box_h - lines.h, framed)
     return Stack:new{ lines = lines, cover }, cached == nil
 end
 
@@ -1506,7 +1511,18 @@ function Row:init()
     end
     local below = {}
     local has_authors = authors ~= nil and authors ~= ""
-    if has_authors then table.insert(below, line(authors, U.face("cfont", 14))) end
+    local format = is_book and self.menu._kcui_formats and self.menu._kcui_formats[self.file]
+    if has_authors and format then
+        local author_face = U.face("cfont", 14)
+        local suffix = TextWidget:new{ text = " · " .. format, face = author_face, fgcolor = Gray.secondary }
+        table.insert(below, HorizontalGroup:new{
+            align = "center",
+            TextWidget:new{ text = authors, face = author_face, fgcolor = Gray.secondary, max_width = text_w - suffix:getSize().w },
+            suffix,
+        })
+    elseif has_authors then
+        table.insert(below, line(authors, U.face("cfont", 14)))
+    end
     if percent and percent >= 100 then
         table.insert(below, tag(_("Read")))
     elseif percent then
@@ -1536,7 +1552,7 @@ function Row:init()
             table.insert(below, tag(T(_("%1 selected"), picked)))
         end
     end
-    if kind and not has_authors then table.insert(below, line(kind)) end
+    if (kind or format) and not has_authors then table.insert(below, line(kind or format)) end
     if is_book and self.menu._kcui_tab == "history" and entry.time then
         table.insert(below, line(Dates.history(entry.time)))
     end
@@ -1871,7 +1887,7 @@ function Cell:init()
     local w, h = self.dimen.w, self.dimen.h
     local box_h = math.min(h, math.floor(w * GRID_ASPECT))
     if series then
-        self.cover, self.needs_extract = Series.cover(series, w, h, WHITE, box_h)
+        self.cover, self.needs_extract = Series.cover(series, w, h, WHITE, box_h, true)
         self.count = TextWidget:new{
             text = tostring(#series.files),
             face = U.face(KindleFonts.found.ui_heavy or "cfont", 13),
@@ -1893,7 +1909,7 @@ function Cell:init()
     elseif entry.is_file then
         local cached = Books.get(self.file)
         self.needs_extract = cached == nil
-        self.cover = bookCover(self.file, bookTitle(entry, cached), cached, w, h, WHITE, box_h)
+        self.cover = bookCover(self.file, bookTitle(entry, cached), cached, w, h, WHITE, box_h, true)
         local percent = readState(self.file)
         self.read = (percent or 0) >= 100
         if percent and percent < 100 then
@@ -2088,7 +2104,7 @@ function PageNumber:init()
         text = self.label or tostring(self.page),
         face = U.face("cfont", PAGER_FONT),
         bold = true,
-        fgcolor = self.current and Progress.FILL or Progress.TRACK,
+        fgcolor = self.current and Progress.FILL or Gray.large_secondary,
     }
     local size = self.text:getSize()
     local w = math.max(self.slot_w or 0, size.w) + 2 * P(3)
@@ -2291,6 +2307,14 @@ local function updatePageNumbers(menu, band_h)
     menu.page_info:resetLayout()
 end
 
+function Library.updatePager(menu)
+    local band_h = pagerHeight()
+    updateArrows(menu, band_h)
+    updatePageNumbers(menu, band_h)
+end
+
+Library.pagerHeight = pagerHeight
+
 function Library.pagerTap(menu, pos)
     local info = menu.page_info
     if not info then return false end
@@ -2414,6 +2438,37 @@ local function keepSearchBar(menu)
     end
 end
 
+local function sameBookFormats(menu)
+    local books = {}
+    for _i, entry in ipairs(menu.item_table) do
+        local file = not entry._kcui_series and not isDeleted(entry) and (entry.file or (entry.is_file and entry.path))
+        local ext = file and file:match("%.([^./]+)$")
+        if ext then
+            local cached = Books.peek(file)
+            local authors = cached and cached.authors
+            local key = bookTitle(entry, cached) .. "\0" .. (authors and authorKey((authors:gsub("%s+", " "))) or "")
+            books[key] = books[key] or {}
+            books[key][file] = ext:upper()
+        end
+    end
+    local formats = {}
+    for _key, files in pairs(books) do
+        local kinds, count = {}, 0
+        for _file, ext in pairs(files) do
+            if not kinds[ext] then
+                kinds[ext] = true
+                count = count + 1
+            end
+        end
+        if count > 1 then
+            for file, ext in pairs(files) do
+                formats[file] = ext
+            end
+        end
+    end
+    return formats
+end
+
 local function updateItems(menu, select_number, no_recalculate_dimen)
     local old_dimen = menu.dimen and menu.dimen:copy()
     menu.layout = {}
@@ -2424,6 +2479,7 @@ local function updateItems(menu, select_number, no_recalculate_dimen)
     menu.content_group:resetLayout()
     menu:_recalculateDimen(no_recalculate_dimen)
 
+    menu._kcui_formats = sameBookFormats(menu)
     local skip = hasUp(menu) and 1 or 0
     local header_h = skip == 1 and U(Rows.UP_ROW_HEIGHT) or 0
     local toolbar_h = Toolbar.heightFor(menu)
@@ -2549,6 +2605,7 @@ end
 
 local Sheet = InputContainer:extend{
     fm = nil,
+    compact = false,
 }
 
 local STATUSES = { "new", "reading", "abandoned", "complete" }
@@ -2791,24 +2848,45 @@ function Sheet:layout()
     self:release()
     self.widgets, self.chips, self.rules, self.headings, self.scrolls = {}, {}, {}, {}, {}
     local w = self.dimen.w
-    local inset = U(45)
-    local chip_h, chip_gap, chip_pad = U(41), U(8), U(17)
+    local compact = self.compact
+    local inset = compact and U(21.27) or U(45)
+    local chip_h = compact and U(30) or U(41)
+    local chip_gap = compact and U(6) or U(8)
+    local chip_pad = compact and U(12) or U(17)
     local pitch = chip_h + chip_gap
     local icon_size, icon_gap = U(20), U(15)
-    local face = U.face("cfont", 15)
-    local heading_face = U.face("cfont", 17)
+    local face = U.face("cfont", compact and 14 or 15)
+    local heading_face = U.face("cfont", compact and 15 or 17)
     local function keep(widget)
         table.insert(self.widgets, widget)
         return widget
     end
     local y = U(3)
+    local tallest = 0
     for index, section in ipairs(self.sections(self.fm)) do
         local heading = keep(TextWidget:new{ text = section.title, face = heading_face, bold = true })
-        local center = y + (index == 1 and U(61) or U(49))
-        table.insert(self.headings, { widget = heading, x = inset, y = center - math.floor(heading:getSize().h / 2) })
-        local rule = center + U(24)
-        table.insert(self.rules, { x = U(17.5), y = rule, w = w - 2 * U(17.5), h = U(2), color = BLACK })
-        y = rule + U(2) + U(13)
+        local heading_size = heading:getSize()
+        if compact then
+            local heading_y = y + (index == 1 and U(36) or U(14))
+            table.insert(self.headings, { widget = heading, x = inset, y = heading_y })
+            local line_x = inset + heading_size.w + U(14)
+            if line_x < w - inset then
+                table.insert(self.rules, {
+                    x = line_x,
+                    y = heading_y + math.floor(heading_size.h / 2),
+                    w = w - inset - line_x,
+                    h = U.ceil(1),
+                    color = Gray.divider,
+                })
+            end
+            y = heading_y + heading_size.h + U(6)
+        else
+            local center = y + (index == 1 and U(61) or U(49))
+            table.insert(self.headings, { widget = heading, x = inset, y = center - math.floor(heading_size.h / 2) })
+            local rule = center + U(24)
+            table.insert(self.rules, { x = U(17.5), y = rule, w = w - 2 * U(17.5), h = U(2), color = BLACK })
+            y = rule + U(2) + U(13)
+        end
         for row_index, row in ipairs(section.rows) do
             if row_index > 1 then
                 table.insert(self.rules, { x = inset, y = y + U(7.5), w = w - 2 * inset, h = U.ceil(1), color = Gray.divider })
@@ -2822,7 +2900,12 @@ function Sheet:layout()
                 breaks[total] = true
             end
             for _i, chip in ipairs(row) do
-                chip.label = keep(TextWidget:new{ text = chip.text, face = face, fgcolor = chip.selected and WHITE or BLACK })
+                chip.label = keep(TextWidget:new{
+                    text = chip.text,
+                    face = face,
+                    max_width = w - 2 * inset - 2 * chip_pad - (chip.icon and icon_size + icon_gap or 0),
+                    fgcolor = chip.selected and WHITE or BLACK,
+                })
                 local content = chip.label:getSize().w
                 if chip.icon then
                     chip.image = keep(ImageWidget:new{
@@ -2842,6 +2925,7 @@ function Sheet:layout()
                 end
                 chip.line = line
                 chip.rect = Geom:new{ x = x, y = y + line * pitch, w = chip_w, h = chip_h }
+                chip.image_x = x + chip_pad
                 chip.label_x = x + chip_w - chip_pad - chip.label:getSize().w
                 placed = placed + 1
                 x = x + chip_w + chip_gap
@@ -2849,6 +2933,9 @@ function Sheet:layout()
             local lines = line + 1
             local cap = section.max_lines and math.min(section.max_lines, self.line_cap or section.max_lines)
             local shown = math.min(lines, cap or lines)
+            if cap then
+                tallest = math.max(tallest, shown)
+            end
             local offset = 0
             if shown < lines then
                 offset = self:scrollOffset(section.key, row, lines, shown)
@@ -2864,14 +2951,9 @@ function Sheet:layout()
         end
     end
     self.height = y + U(15)
-    local overflow = self.height - (self.dimen.h - U(45))
-    local scroll = self.scrolls[1]
-    if overflow > 0 and scroll then
-        local cap = scroll.shown - math.ceil(overflow / pitch)
-        if cap >= 1 then
-            self.line_cap = cap
-            return self:layout()
-        end
+    if self.height > self.dimen.h - U(45) and tallest > 1 then
+        self.line_cap = tallest - 1
+        return self:layout()
     end
     self.top = self.dimen.h - self.height
 end
@@ -2901,12 +2983,12 @@ function Sheet:paintTo(bb, x, y)
             bb:paintBorder(x + r.x, top + r.y, r.w, r.h, U.ceil(1), Gray.outline, radius, true)
         end
         if chip.image then
-            chip.image:paintTo(bb, x + r.x + U(17), top + r.y + math.floor((r.h - chip.image:getSize().h) / 2))
+            chip.image:paintTo(bb, x + chip.image_x, top + r.y + math.floor((r.h - chip.image:getSize().h) / 2))
         end
         chip.label:paintTo(bb, x + chip.label_x, top + r.y + math.floor((r.h - chip.label:getSize().h) / 2))
     end
     for _i, scroll in ipairs(self.scrolls) do
-        local track_x = x + self.dimen.w - U(22)
+        local track_x = x + self.dimen.w - (self.compact and U(12) or U(22))
         local track_top = top + scroll.top
         bb:paintRect(track_x + U(1), track_top, U.ceil(1), scroll.h, Gray.divider)
         local thumb_h = math.max(U(12), math.floor(scroll.h * scroll.shown / scroll.lines))
@@ -2985,6 +3067,10 @@ function Sheet:onCloseWidget()
     self:release()
     self.chevron:free()
     UIManager:setDirty(nil, "ui", self:region())
+end
+
+function Library.showSheet(owner, sections)
+    UIManager:show(Sheet:new{ fm = owner, sections = sections, compact = true })
 end
 
 function Library.showOptions(fm)

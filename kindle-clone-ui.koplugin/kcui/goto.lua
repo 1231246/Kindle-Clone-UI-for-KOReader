@@ -6,6 +6,7 @@ local GestureRange = require("ui/gesturerange")
 local ImageWidget = require("ui/widget/imagewidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local ReaderDogear = require("apps/reader/modules/readerdogear")
+local ReaderView = require("apps/reader/modules/readerview")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local Toolbar = require("kcui/toolbar")
@@ -311,11 +312,14 @@ local function splitFirstLine(text, face, width)
     return text:sub(1, fitted_end - 1), (text:sub(fitted_end):gsub("^%s+", ""))
 end
 
-function GoTo:quoteColor(item)
+local Notes = {
+    lineHeight = lineHeight,
+}
+
+function Notes.quoteColor(highlight, item)
     if item.drawer == "invert" then
         return BLACK
     end
-    local highlight = self.ui.highlight
     local color = highlight and highlight:getHighlightColor(item.color or "gray", false, true)
     return color or Blitbuffer.COLOR_GRAY
 end
@@ -341,22 +345,21 @@ function GoTo.headerWidgets(item, width)
     return header, date
 end
 
-function GoTo:noteBlock(item, width, line_h)
-    local face = self.note_face
+function Notes.block(highlight, item, width, face, line_h, line, quote_lines, note_lines)
     local block = {
         item = item,
         pad_v = U(10),
         gap = U(6),
         bar_w = U(4),
         bar_gap = U(10),
-        color = self:quoteColor(item),
+        color = Notes.quoteColor(highlight, item),
     }
     block.header, block.date = GoTo.headerWidgets(item, width)
     block.quote = TextBoxWidget:new{
         text = item.text or "",
         face = face,
         width = width - block.bar_w - block.bar_gap,
-        height = NOTE_LINES * line_h,
+        height = (quote_lines or NOTE_LINES) * line_h,
         height_adjust = true,
         height_overflow_show_ellipsis = true,
     }
@@ -373,7 +376,7 @@ function GoTo:noteBlock(item, width, line_h)
                 text = rest,
                 face = face,
                 width = width,
-                height = (NOTE_LINES - 1) * line_h,
+                height = ((note_lines or NOTE_LINES) - 1) * line_h,
                 height_adjust = true,
                 height_overflow_show_ellipsis = true,
             }
@@ -381,28 +384,37 @@ function GoTo:noteBlock(item, width, line_h)
         block.note_line_h = line_h
         height = height + block.gap + line_h + (block.note_rest and block.note_rest:getSize().h or 0)
     end
-    block.height = height + block.pad_v + self.line
+    block.height = height + block.pad_v + line
     return block
 end
 
 local LINE_STYLES = { underscore = true, strikeout = true }
+local DETACHED_VIEW = { highlight = {}, ui = {} }
 
-function GoTo:paintQuoteStyle(bb, block, x, y)
+function Notes.paintStyle(bb, block, x, y, view, highlight)
     local item = block.item
     if not LINE_STYLES[item.drawer] then return end
     local quote = block.quote
-    local color = self.ui.highlight:getHighlightColor(item.color)
+    local color = highlight:getHighlightColor(item.color)
     local line_h = quote:getLineHeight()
     for i = 1, quote:getVisLineCount() do
         local line = quote.vertical_string_list[i]
         if line and line.width and line.width > 0 then
             local rect = Geom:new{ x = x, y = y + (i - 1) * line_h, w = line.width, h = line_h }
-            self.ui.view:drawHighlightRect(bb, 0, 0, rect, item.drawer, color)
+            ReaderView.drawHighlightRect(view or DETACHED_VIEW, bb, 0, 0, rect, item.drawer, color)
         end
     end
 end
 
-function GoTo:paintBlock(bb, block, x, top)
+function Notes.free(block)
+    for _i, key in ipairs(BLOCK_WIDGETS) do
+        if block[key] then
+            block[key]:free()
+        end
+    end
+end
+
+function Notes.paint(bb, block, x, top, view, highlight)
     local y = top + block.pad_v
     block.header:paintTo(bb, x, y)
     y = y + block.header:getSize().h
@@ -415,7 +427,7 @@ function GoTo:paintBlock(bb, block, x, top)
     local quote_h = block.quote:getSize().h
     Paint.fill(bb, x, y, block.bar_w, quote_h, block.color)
     block.quote:paintTo(bb, x + block.bar_w + block.bar_gap, y)
-    self:paintQuoteStyle(bb, block, x + block.bar_w + block.bar_gap, y)
+    Notes.paintStyle(bb, block, x + block.bar_w + block.bar_gap, y, view, highlight)
     if block.note_label then
         y = y + quote_h + block.gap
         block.note_label:paintTo(bb, x, y)
@@ -436,7 +448,7 @@ function GoTo:buildHighlights()
     end
     for _i, item in ipairs(annotation and annotation.annotations or {}) do
         if item.drawer then
-            table.insert(blocks, self:noteBlock(item, width, line_h))
+            table.insert(blocks, Notes.block(self.ui.highlight, item, width, self.note_face, line_h, self.line))
         end
     end
     local area = self.list_bottom - self.list_top
@@ -489,12 +501,13 @@ end
 function GoTo:paintLabel(bb, text, x, top, bold, max_width)
     local label = TextWidget:new{ text = text, face = self.row_face, bold = bold, max_width = max_width }
     label:paintTo(bb, x, top + capTop(label, self.row_face, math.floor(self.row_h / 2)))
-    return label
+    label:free()
 end
 
 function GoTo:paintTriangle(bb, name, x, top)
     local triangle = icon(name, self.triangle)
     triangle:paintTo(bb, x, top + math.floor((self.row_h - self.triangle) / 2))
+    triangle:free()
 end
 
 function GoTo:paintScrollbar(bb, top)
@@ -565,7 +578,7 @@ function GoTo:paintHighlights(bb)
     local top = self.list_top
     local x = self.inner.x + self.pad
     for _i, block in ipairs(page) do
-        self:paintBlock(bb, block, x, top)
+        Notes.paint(bb, block, x, top, self.ui.view, self.ui.highlight)
         bb:paintRect(self.inner.x, top + block.height - self.line, self.inner.w - self.scroll_w, self.line, BLACK)
         table.insert(self.rows, { kind = "highlight", rect = Geom:new{ x = self.inner.x, y = top, w = self.inner.w, h = block.height }, item = block.item })
         top = top + block.height
@@ -721,11 +734,7 @@ function GoTo:onCloseWidget()
     end
     for _i, page in ipairs(self.highlight_pages or {}) do
         for _j, block in ipairs(page) do
-            for _k, key in ipairs(BLOCK_WIDGETS) do
-                if block[key] then
-                    block[key]:free()
-                end
-            end
+            Notes.free(block)
         end
     end
     if self.empty_highlights then
@@ -1302,6 +1311,8 @@ function GoTo.installReturns()
 end
 
 GoTo.Bookmarks = Bookmarks
+GoTo.Notes = Notes
+GoTo.paintRibbon = paintBookmark
 GoTo.dismissReturn = ReturnBar.dismiss
 
 return GoTo

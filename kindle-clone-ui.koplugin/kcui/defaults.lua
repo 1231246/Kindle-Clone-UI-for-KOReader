@@ -34,7 +34,6 @@ local STATUS_BAR = {
     progress_bar_position = "below",
     progress_style_thin = false,
     progress_style_thick_height = 7,
-    kcui_edges = true,
     progress_margin = false,
     progress_margin_width = 10,
     initial_marker = false,
@@ -44,12 +43,19 @@ local STATUS_BAR = {
 }
 local STATUS_FONT_VERSION = 2
 local PREVIOUS_STATUS_FONT_SIZES = { [12] = true, [13] = true }
-
-local STATUS_BAR_ITEMS = {
-    "page_progress", "pages_left_book", "time", "pages_left", "battery", "percentage", "book_time_to_read",
-    "chapter_time_to_read", "frontlight", "frontlight_warmth", "mem_usage", "wifi_status", "book_title",
-    "book_chapter", "book_author", "bookmark_count", "chapter_progress", "custom_text", "page_turning_inverted",
-    "dynamic_filler", "dynamic_filler2", "additional_content",
+local SEPARATE_STATUS_BAR = "kcui_status_bar"
+local SEPARATE_FOOTER = "kcui_footer"
+local PREVIOUS_ALT_STATUS_BAR = {
+    cre_header_auto_refresh = 1,
+    cre_header_title = 1,
+    cre_header_author = 1,
+    cre_header_clock = 0,
+    cre_header_page_number = 0,
+    cre_header_page_count = 0,
+    cre_header_reading_percent = 0,
+    cre_header_chapter_marks = 0,
+    cre_header_battery = 1,
+    cre_header_battery_percent = 0,
 }
 
 local SETTINGS = {
@@ -65,16 +71,6 @@ local SETTINGS = {
     device_status_battery_alarm = true,
     device_status_battery_threshold = 10,
     device_status_battery_interval_minutes = 10,
-    cre_header_auto_refresh = 1,
-    cre_header_title = 1,
-    cre_header_author = 1,
-    cre_header_clock = 0,
-    cre_header_page_number = 0,
-    cre_header_page_count = 0,
-    cre_header_reading_percent = 0,
-    cre_header_chapter_marks = 0,
-    cre_header_battery = 1,
-    cre_header_battery_percent = 0,
     plugins_disabled = function()
         local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
         disabled.coverbrowser = true
@@ -329,7 +325,11 @@ function Defaults.confirmReset(ui)
             State.saveApplied({})
             G_reader_settings:delSetting("kcui_reading_progress")
             G_reader_settings:delSetting("kcui_reading_position")
-            G_reader_settings:delSetting("kcui_progress_bar")
+            G_reader_settings:delSetting(require("kcui/library").GROUP_SERIES)
+            for _i, key in ipairs(require("kcui/panel").Quick.KEYS) do
+                G_reader_settings:delSetting(key)
+            end
+            G_reader_settings:delSetting(require("kcui/common").Names.KEY)
             Defaults.apply()
             Defaults.firstRun(ui)
         end,
@@ -471,15 +471,55 @@ local FIRST_RUN_STEPS = {
 
 local function applyStatusBar()
     local ReaderFooter = require("apps/reader/modules/readerfooter")
-    local footer = G_reader_settings:readSetting("footer", ReaderFooter.default_settings)
+    local footer = G_reader_settings:readSetting("footer")
+    if type(footer) ~= "table" or footer == ReaderFooter.default_settings then
+        footer = util.tableDeepCopy(ReaderFooter.default_settings)
+    end
     for key, value in pairs(STATUS_BAR) do
         footer[key] = value
     end
-    for _i, item in ipairs(STATUS_BAR_ITEMS) do
-        footer[item] = false
-    end
-    footer.percentage = true
+    local Restyle = require("kcui/restyle")
+    footer[Restyle.FULL_WIDTH] = true
+    footer[Restyle.FULL_WIDTH_HEIGHT] = nil
+    footer[Restyle.KINDLE_TEXT] = true
     G_reader_settings:saveSetting("footer", footer)
+end
+
+local function upgradeStatusBar(applied)
+    local separated_kindle = applied.status_bar_separated and G_reader_settings:readSetting(SEPARATE_STATUS_BAR) ~= false
+    G_reader_settings:delSetting(SEPARATE_STATUS_BAR)
+    G_reader_settings:delSetting(SEPARATE_FOOTER)
+    applied.status_bar_separated = nil
+    if separated_kindle then
+        applyStatusBar()
+        return
+    end
+    local footer = G_reader_settings:readSetting("footer")
+    if type(footer) == "table" and footer[require("kcui/restyle").FULL_WIDTH] then
+        footer[require("kcui/restyle").KINDLE_TEXT] = true
+        G_reader_settings:saveSetting("footer", footer)
+    end
+end
+
+local function moveProgressBarSetting()
+    if G_reader_settings:readSetting("kcui_progress_bar") == false then
+        local footer = G_reader_settings:readSetting("footer")
+        if type(footer) == "table" then
+            footer.disable_progress_bar = true
+            G_reader_settings:saveSetting("footer", footer)
+        end
+    end
+    G_reader_settings:delSetting("kcui_progress_bar")
+end
+
+local function restoreAltStatusBar(applied)
+    for key, value in pairs(PREVIOUS_ALT_STATUS_BAR) do
+        if applied[key] and G_reader_settings:readSetting(key) == value then
+            G_reader_settings:delSetting(key)
+        end
+        applied[key] = nil
+    end
+    G_reader_settings:delSetting("kcui_header_progress_bar")
 end
 
 local function holdBackDisabledPlugins()
@@ -569,10 +609,18 @@ function Defaults.apply()
         end
         applied.warmth_location_cleared = true
     end
+    if not applied.status_bar_items then
+        if applied.status_bar_defaults then
+            upgradeStatusBar(applied)
+        end
+        restoreAltStatusBar(applied)
+        applied.status_bar_items = true
+    end
     if not applied.status_bar_defaults then
         applyStatusBar()
         applied.status_bar_defaults = true
     end
+    moveProgressBarSetting()
     if (tonumber(applied.status_font_version) or 0) < STATUS_FONT_VERSION then
         local footer = G_reader_settings:readSetting("footer")
         if footer and PREVIOUS_STATUS_FONT_SIZES[footer.text_font_size] then

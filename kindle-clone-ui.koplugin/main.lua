@@ -23,7 +23,6 @@ local CenterContainer = require("ui/widget/container/centercontainer")
 local Defaults = require("kcui/defaults")
 local Device = require("device")
 local FileManagerCollection = require("apps/filemanager/filemanagercollection")
-local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
@@ -31,6 +30,7 @@ local ImageWidget = require("ui/widget/imagewidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Library = require("kcui/library")
 local LineWidget = require("ui/widget/linewidget")
+local Marks = require("kcui/marks")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local ReadHistory = require("readhistory")
 local Size = require("ui/size")
@@ -56,6 +56,7 @@ Defaults.apply()
 KindleFonts.apply()
 Common.Rotation.install()
 Panel.install()
+require("kcui/settings").install()
 require("kcui/restyle").install()
 require("kcui/selection").install()
 Library.install()
@@ -246,6 +247,9 @@ local function tabFor(menu)
     if menu.name == "filemanager" then
         return "library"
     end
+    if Marks.building() then
+        return "bookmarks"
+    end
     local fm = require("apps/filemanager/filemanager").instance
     if menu.name == "history" and menu.ui == fm then
         return "history"
@@ -268,8 +272,12 @@ end
 
 local function decorate(menu, active, orig_init)
     local fm = require("apps/filemanager/filemanager").instance
-    local ui = menu.ui or (menu._manager and menu._manager.ui) or fm
-    Library.attach(menu)
+    local ui = active == "bookmarks" and Marks.ui() or menu.ui or (menu._manager and menu._manager.ui) or fm
+    if active == "bookmarks" then
+        Marks.attach(menu)
+    else
+        Library.attach(menu)
+    end
     menu._kcui_tab = active
     menu.no_title = true
     menu.show_path = true
@@ -280,7 +288,9 @@ local function decorate(menu, active, orig_init)
     end
     local top = TopBar.new(ui, function() return menu.show_parent or menu end)
     local bar
-    if active == "pick" then
+    if active == "bookmarks" then
+        bar = nil
+    elseif active == "pick" then
         bar = Toolbar.actionBar(Screen:getWidth(), {
             { icon = "check-white.svg", text = _("Save"), primary = true, callback = function() menu._kcui_apply() end },
             { icon = "close.svg", text = _("Cancel"), callback = function() menu.close_callback(true) end },
@@ -329,6 +339,8 @@ local function decorate(menu, active, orig_init)
             function(anchor)
                 Toolbar.present(function() menu._manager:showCollDialog() end, anchor)
             end)
+    elseif active == "bookmarks" then
+        header = Marks.header(menu)
     elseif active == "pick" then
         local manager = menu._manager
         header = Toolbar.titleHeader(Screen:getWidth(),
@@ -336,14 +348,25 @@ local function decorate(menu, active, orig_init)
             function() manager:addCollection() end)
     end
     local header_h = header and header.dimen.h or 0
-    menu.height = Screen:getHeight() - top.dimen.h - header_h - bar.dimen.h
+    local bar_h = bar and bar.dimen.h or 0
+    menu.height = Screen:getHeight() - top.dimen.h - header_h - bar_h
     orig_init(menu)
+    local frame = VerticalGroup:new{ align = "left", top }
     if header then
-        menu[1] = VerticalGroup:new{ align = "left", top, header, menu[1], bar }
-    else
-        menu[1] = VerticalGroup:new{ align = "left", top, menu[1], bar }
+        table.insert(frame, header)
     end
-    menu.dimen.h = menu.dimen.h + top.dimen.h + header_h + bar.dimen.h
+    table.insert(frame, menu[1])
+    if bar then
+        table.insert(frame, bar)
+    end
+    menu[1] = frame
+    menu.dimen.h = menu.dimen.h + top.dimen.h + header_h + bar_h
+    if active == "bookmarks" then
+        menu._kcui_refresh_header = function()
+            frame[2] = Marks.header(menu)
+            frame:resetLayout()
+        end
+    end
 end
 
 local orig_booklist_init = BookList.init
@@ -355,11 +378,13 @@ BookList.init = function(menu)
     decorate(menu, active, orig_booklist_init)
 end
 
+Marks.install()
+
 local Menu = require("ui/widget/menu")
 local orig_menu_init = Menu.init
 Menu.init = function(menu)
     local active = not menu.height and tabFor(menu)
-    if active ~= "shortcuts" and active ~= "collections" and active ~= "pick" then
+    if active ~= "shortcuts" and active ~= "collections" and active ~= "pick" and active ~= "bookmarks" then
         return orig_menu_init(menu)
     end
     decorate(menu, active, orig_menu_init)
@@ -406,6 +431,7 @@ function KindleCloneUI:init()
     require("kcui/restyle").rebuildOpenPopups()
     self.ui.menu:registerToMainMenu(self)
     local ui = self.ui
+    require("kcui/rotation").enterView(ui.document ~= nil)
     if ui.document then
         Defaults.refreshBookStyles(ui)
         require("kcui/goto").Bookmarks.register(ui)
@@ -418,6 +444,28 @@ function KindleCloneUI:init()
         Defaults.firstRun(ui)
     end)
 end
+
+local asleep = false
+
+local function flashBlackOnWake()
+    if not asleep then return end
+    asleep = false
+    Screen.bb:fill(Screen.night_mode and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK)
+    Screen:refreshFast(0, 0, Screen:getWidth(), Screen:getHeight())
+    UIManager:setDirty("all", "full")
+end
+
+function KindleCloneUI:onSuspend()
+    asleep = true
+end
+
+function KindleCloneUI:onResume()
+    local Screensaver = require("ui/screensaver")
+    if Screensaver.screensaver_widget or Screensaver.screensaver_lock_widget then return end
+    flashBlackOnWake()
+end
+
+KindleCloneUI.onOutOfScreenSaver = flashBlackOnWake
 
 function KindleCloneUI:onToggleNightMode()
     local ui = self.ui
@@ -432,6 +480,7 @@ KindleCloneUI.onSetNightMode = KindleCloneUI.onToggleNightMode
 
 function KindleCloneUI:onCloseDocument()
     require("kcui/goto").dismissReturn()
+    require("kcui/rotation").leaveBook()
 end
 
 function KindleCloneUI:onInvalidateMetadataCache(file)
@@ -441,13 +490,7 @@ function KindleCloneUI:onInvalidateMetadataCache(file)
 end
 
 function KindleCloneUI:addToMainMenu(menu_items)
-    menu_items.kcui_book_styles = {
-        text = _("Reset to Kindle-like defaults"),
-        sorting_hint = "device",
-        callback = function()
-            Defaults.confirmReset(self.ui)
-        end,
-    }
+    require("kcui/settings").addTo(menu_items, self.ui)
     menu_items.menu_activate = nil
 end
 

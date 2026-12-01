@@ -337,6 +337,7 @@ function WarmthPage:hasLocation()
     return location ~= nil and location ~= "" and location ~= "Geysir"
         and G_reader_settings:readSetting("autowarmth_latitude") ~= nil
 end
+
 function WarmthPage:init()
     local w, h = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = w, h = h }
@@ -649,6 +650,7 @@ function WarmthPage:hideSuggestions()
         self.suggestions = nil
     end
 end
+
 function WarmthPage:showSuggestions(dialog)
     local text = dialog:getInputText()
     local results = Cities.suggest(text, 5)
@@ -682,6 +684,7 @@ function WarmthPage:showSuggestions(dialog)
     }
     UIManager:show(self.suggestions)
 end
+
 function WarmthPage:locationFailed()
     local pending = self.pending_auto
     self.pending_auto = nil
@@ -691,6 +694,7 @@ function WarmthPage:locationFailed()
         self:refresh()
     end
 end
+
 function WarmthPage:applyLocation(text, dialog)
     local function done()
         self:hideSuggestions()

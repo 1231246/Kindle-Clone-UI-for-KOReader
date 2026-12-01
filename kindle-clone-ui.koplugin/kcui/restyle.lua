@@ -22,13 +22,13 @@ local LineWidget = require("ui/widget/linewidget")
 local MovableContainer = require("ui/widget/container/movablecontainer")
 local MultiConfirmBox = require("ui/widget/multiconfirmbox")
 local PathChooser = require("ui/widget/pathchooser")
-local ReaderCoptListener = require("apps/reader/modules/readercoptlistener")
 local ReaderFooter = require("apps/reader/modules/readerfooter")
 local ReaderStatus = require("apps/reader/modules/readerstatus")
 local ReaderView = require("apps/reader/modules/readerview")
 local RenderImage = require("ui/renderimage")
 local ReadHistory = require("readhistory")
 local Size = require("ui/size")
+local SpinWidget = require("ui/widget/spinwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local TitleBar = require("ui/widget/titlebar")
@@ -40,6 +40,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Widget = require("ui/widget/widget")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
+local util = require("util")
 local _ = require("gettext")
 local N_ = _.ngettext
 local T = require("ffi/util").template
@@ -560,7 +561,7 @@ end
 
 local TITLES = {
     ["appbar.filebrowser"] = _("Library"),
-    ["appbar.navigation"] = _("Navigation"),
+    ["appbar.navigation"] = _("Overview"),
     ["appbar.typeset"] = _("Typeset"),
     ["appbar.settings"] = _("Config"),
     ["appbar.tools"] = _("Tools"),
@@ -744,6 +745,24 @@ local function buildHeader(menu)
     return header
 end
 
+local function addItemNotes(menu, face)
+    for _i, widget in ipairs(menu.item_group) do
+        local note = widget.item_frame and widget.item.kcui_note_func and widget.item.kcui_note_func()
+        if note then
+            local row = widget.item_frame[1]
+            local used = 0
+            for _j, child in ipairs(row) do
+                used = used + child:getSize().w
+            end
+            local room = widget.dimen.w - 2 * Size.padding.default - used
+            local label = TextWidget:new{ text = note, face = face, fgcolor = Gray.secondary, max_width = room - Size.padding.default }
+            table.insert(row, HorizontalSpan:new{ width = math.max(0, room - label:getSize().w) })
+            table.insert(row, label)
+            row:resetLayout()
+        end
+    end
+end
+
 local function installMainMenu()
     local TouchMenu = require("ui/widget/touchmenu")
     if TouchMenu._kcui_main then return end
@@ -782,6 +801,7 @@ local function installMainMenu()
     end
     local orig_update = TouchMenu.updateItems
     local item_face = U.face("smallinfofont", 20)
+    local note_face = U.face("smallinfofont", 15)
     TouchMenu.updateItems = function(menu, ...)
         orig_update(menu, ...)
         if not TouchMenu._kcui_item_face then
@@ -797,6 +817,7 @@ local function installMainMenu()
                 end
             end
         end
+        addItemNotes(menu, note_face)
         local group = menu.item_group
         if menu._kcui_header and group[1] ~= menu._kcui_header then
             table.insert(group, 1, menu._kcui_header)
@@ -808,18 +829,26 @@ end
 
 local Restyle = {}
 
-local BAND_HEIGHT = 2.4
+local BAND_HEIGHT = "kcui_full_width_height"
+local BAND_DEFAULT_HEIGHT = 5
 local BAND_GAP = 4.25
+
+Restyle.FULL_WIDTH_HEIGHT = BAND_HEIGHT
+
+local function bandHeight(footer)
+    return footer.settings[BAND_HEIGHT] or BAND_DEFAULT_HEIGHT
+end
 
 local ProgressBand = Widget:extend{
     bar = nil,
+    footer = nil,
 }
 
 function ProgressBand:getSize()
     if (self.bar:getSize().h or 0) == 0 then
         return Geom:new{ w = Screen:getWidth(), h = 0 }
     end
-    self.bar.height = U(BAND_HEIGHT)
+    self.bar.height = U.pixels(bandHeight(self.footer))
     return Geom:new{ w = Screen:getWidth(), h = self.bar.height + U(BAND_GAP) }
 end
 
@@ -827,11 +856,6 @@ function ProgressBand:paintTo(bb, x, y)
     local size = self:getSize()
     if size.h == 0 then return end
     self.bar.width = size.w
-    if not Panel.progressBarShown() then
-        self.changed = Geom:new{ x = x, y = y, w = 0, h = self.bar:getSize().h }
-        self.fill = nil
-        return
-    end
     self.bar:paintTo(bb, x, y)
     local fill = math.ceil(size.w * math.max(0, math.min(1, self.bar.percentage or 0)))
     local before = self.fill or fill
@@ -1030,14 +1054,136 @@ local function findItem(items, text)
     end
 end
 
-local function addEdgesStyle(footer, menu_items)
-    local progress = findItem(menu_items.status_bar and menu_items.status_bar.sub_item_table, _("Progress bar"))
+local FULL_WIDTH = "kcui_edges"
+local KINDLE_TEXT = "kcui_text"
+
+Restyle.FULL_WIDTH = FULL_WIDTH
+Restyle.KINDLE_TEXT = KINDLE_TEXT
+
+local function fullWidth(footer)
+    return footer.settings[FULL_WIDTH] == true
+end
+
+local function kindleText(footer)
+    return footer.settings[KINDLE_TEXT] == true
+end
+
+function Restyle.progressBarShown()
+    local settings = G_reader_settings:readSetting("footer")
+    return not (type(settings) == "table" and settings.disable_progress_bar)
+end
+
+function Restyle.toggleProgressBar()
+    local reader = require("apps/reader/readerui").instance
+    local footer = reader and reader.view and reader.view.footer
+    if not footer then
+        local settings = G_reader_settings:readSetting("footer") or util.tableDeepCopy(ReaderFooter.default_settings)
+        settings.disable_progress_bar = not settings.disable_progress_bar
+        G_reader_settings:saveSetting("footer", settings)
+        return
+    end
+    local settings = footer.settings
+    settings.disable_progress_bar = not settings.disable_progress_bar
+    if not settings.disable_progress_bar then
+        footer:setTocMarkers()
+    end
+    if not footer.view.footer_visible then
+        footer.mode = footer.mode_list.page_progress
+        footer:applyFooterMode()
+        G_reader_settings:saveSetting("reader_footer_mode", footer.mode)
+    end
+    footer:refreshFooter(true, true)
+end
+
+local function setKindleText(footer, on)
+    local settings = footer.settings
+    if on and settings.progress_bar_position == "alongside" then
+        settings.progress_bar_position = "below"
+    end
+    settings[KINDLE_TEXT] = on
+    local first = footer:set_has_no_mode()
+    if footer.has_no_mode then
+        footer.footer_text.height = 0
+        footer.mode = settings.disable_progress_bar and footer.mode_list.off or footer.mode_list.page_progress
+    else
+        footer.mode = first
+    end
+    footer:applyFooterMode()
+    G_reader_settings:saveSetting("reader_footer_mode", footer.mode)
+    footer:updateFooterTextGenerator()
+    footer:refreshFooter(true, true)
+end
+
+local function addKindleTextItem(footer, status_items)
+    local items = findItem(status_items, _("Status bar items"))
+    local list = items and items.sub_item_table
+    if not list then return end
+    local menu
+    local kindle = {
+        text = _("Kindle Clone UI"),
+        separator = true,
+        keep_menu_open = true,
+        checked_func = function()
+            return kindleText(footer)
+        end,
+        callback = function(touchmenu)
+            setKindleText(footer, not kindleText(footer))
+            if touchmenu then
+                touchmenu.item_table = menu()
+                touchmenu:updateItems()
+            end
+        end,
+    }
+    menu = function()
+        local rest = kindleText(footer) and Panel.progressMenu(footer.ui) or list
+        local result = { kindle }
+        table.move(rest, 1, #rest, 2, result)
+        return result
+    end
+    items.sub_item_table = nil
+    items.sub_item_table_func = menu
+end
+
+local function addFullWidthHeight(footer, styles)
+    local settings = footer.settings
+    local label = T(_("Height: %1"), settings.progress_style_thin and settings.progress_style_thin_height or settings.progress_style_thick_height)
+    for _i, item in ipairs(styles) do
+        if item.text_func and item.text_func() == label then
+            local heightText, chooseHeight = item.text_func, item.callback
+            item.text_func = function()
+                return fullWidth(footer) and T(_("Height: %1"), bandHeight(footer)) or heightText()
+            end
+            item.callback = function(touchmenu, ...)
+                if not fullWidth(footer) then return chooseHeight(touchmenu, ...) end
+                UIManager:show(SpinWidget:new{
+                    value = bandHeight(footer),
+                    value_min = 1,
+                    value_max = 28,
+                    value_step = 1,
+                    value_hold_step = 2,
+                    default_value = BAND_DEFAULT_HEIGHT,
+                    title_text = _("Progress bar height"),
+                    keep_shown_on_apply = true,
+                    callback = function(spin)
+                        footer.settings[BAND_HEIGHT] = spin.value
+                        footer:refreshFooter(true, true)
+                        touchmenu:updateItems()
+                    end,
+                })
+            end
+            return
+        end
+    end
+end
+
+local function addFullWidthStyle(footer, status_items)
+    local progress = findItem(status_items, _("Progress bar"))
     local settings = footer.settings
     local margins = T(_("Margins: %1"), settings.progress_margin and _("same as book margins") or settings.progress_margin_width)
     for _i, item in ipairs(progress and progress.sub_item_table or {}) do
         if item.text_func and item.text_func() == margins then
             item.enabled_func = function()
-                return not settings.disable_progress_bar and not settings.kcui_edges
+                return not footer.settings.disable_progress_bar and not fullWidth(footer)
             end
         end
     end
@@ -1048,56 +1194,85 @@ local function addEdgesStyle(footer, menu_items)
         if thick and thin and not findItem(styles, _("Medium")) then
             local styleName = item.text_func
             item.text_func = function()
-                return settings.kcui_edges and _("Thickness and height: edges") or styleName()
+                return fullWidth(footer) and _("Thickness and height: full width") or styleName()
             end
             thick.checked_func = function()
-                return not settings.progress_style_thin and not settings.kcui_edges
+                return not footer.settings.progress_style_thin and not fullWidth(footer)
             end
             for _j, style in ipairs({ thick, thin }) do
                 local choose = style.callback
                 style.callback = function(...)
-                    settings.kcui_edges = nil
+                    footer.settings[FULL_WIDTH] = nil
                     return choose(...)
                 end
             end
             thin.separator = nil
             table.insert(styles, thin_index + 1, {
-                text = _("Edges"),
+                text = _("Full width"),
                 radio = true,
                 separator = true,
                 checked_func = function()
-                    return settings.kcui_edges == true
+                    return fullWidth(footer)
                 end,
                 callback = function()
-                    settings.kcui_edges = true
-                    settings.progress_style_thin = nil
-                    if settings.progress_bar_position == "alongside" then
-                        settings.progress_bar_position = "below"
+                    local current = footer.settings
+                    current[FULL_WIDTH] = true
+                    current.progress_style_thin = nil
+                    if current.progress_bar_position == "alongside" then
+                        current.progress_bar_position = "below"
                     end
-                    footer.progress_bar:updateStyle(true, settings.progress_style_thick_height)
+                    footer.progress_bar:updateStyle(true, current.progress_style_thick_height)
                     footer:setTocMarkers()
                     footer:refreshFooter(true, true)
                 end,
             })
+            addFullWidthHeight(footer, styles)
             return
         end
     end
 end
 
 local function installStatusBar()
-    if ReaderFooter._kcui_band then return end
-    ReaderFooter._kcui_band = true
+    if ReaderFooter._kcui_status_bar then return end
+    ReaderFooter._kcui_status_bar = true
     local addToMainMenu = ReaderFooter.addToMainMenu
     ReaderFooter.addToMainMenu = function(footer, menu_items)
         addToMainMenu(footer, menu_items)
-        addEdgesStyle(footer, menu_items)
+        local status_items = menu_items.status_bar and menu_items.status_bar.sub_item_table
+        addKindleTextItem(footer, status_items)
+        addFullWidthStyle(footer, status_items)
+    end
+    local set_has_no_mode = ReaderFooter.set_has_no_mode
+    ReaderFooter.set_has_no_mode = function(footer)
+        local first = set_has_no_mode(footer)
+        if footer.has_no_mode and kindleText(footer) then
+            footer.has_no_mode = false
+            return footer.mode_list.page_progress
+        end
+        return first
+    end
+    local onToggleFooterMode = ReaderFooter.onToggleFooterMode
+    ReaderFooter.onToggleFooterMode = function(footer)
+        if not kindleText(footer) then
+            return onToggleFooterMode(footer)
+        end
+        footer.mode = footer.mode == footer.mode_list.off and footer.mode_list.page_progress or footer.mode_list.off
+        footer:applyFooterMode()
+        G_reader_settings:saveSetting("reader_footer_mode", footer.mode)
+        footer:onUpdateFooter(true)
+        footer:rescheduleFooterAutoRefreshIfNeeded()
+        return true
     end
     local genProgressBarPositionMenuItems = ReaderFooter.genProgressBarPositionMenuItems
     ReaderFooter.genProgressBarPositionMenuItems = function(footer, value)
         local item = genProgressBarPositionMenuItems(footer, value)
         if value == "alongside" then
             item.enabled_func = function()
-                return not footer.settings.kcui_edges
+                return not fullWidth(footer) and not kindleText(footer)
+            end
+            item.kcui_note_func = function()
+                if fullWidth(footer) then return _("Unavailable with Full width") end
+                if kindleText(footer) then return _("Unavailable with Kindle Clone UI") end
             end
         end
         return item
@@ -1107,7 +1282,8 @@ local function installStatusBar()
         updateFooterContainer(footer)
         footer._kcui_band = nil
         footer._kcui_row = nil
-        if footer.settings.kcui_edges then
+        local band, row = fullWidth(footer), kindleText(footer) and footer.settings.progress_bar_position ~= "alongside"
+        if band then
             local bar = footer.progress_bar
             bar.bgcolor = Common.Progress.TRACK
             bar.fillcolor = Common.Progress.FILL
@@ -1120,13 +1296,12 @@ local function installStatusBar()
         end
         local frame = footer.vertical_frame
         for i, widget in ipairs(frame) do
-            if footer.settings.kcui_edges and widget == footer.footer_container
-                    and footer.settings.progress_bar_position ~= "alongside" then
+            if row and widget == footer.footer_container then
                 footer._kcui_row = StatusRow:new{ footer = footer }
                 frame[i] = footer._kcui_row
             end
-            if footer.settings.kcui_edges and widget == footer.progress_bar then
-                footer._kcui_band = ProgressBand:new{ bar = footer.progress_bar }
+            if band and widget == footer.progress_bar then
+                footer._kcui_band = ProgressBand:new{ bar = footer.progress_bar, footer = footer }
                 frame[i] = footer._kcui_band
                 if i == #frame then
                     footer.footer_content = FrameContainer:new{
@@ -1144,7 +1319,7 @@ end
 
 local function tapStatusBar(ui, ges)
     local footer = ui.view.footer
-    if not (footer and footer.settings.kcui_edges and ui.view.footer_visible) then
+    if not (footer and kindleText(footer) and ui.view.footer_visible) then
         return footer ~= nil and footer:TapFooter(ges)
     end
     local middle = G_defaults:readSetting("DTAP_ZONE_CONFIG_EXT")
@@ -1204,6 +1379,12 @@ end
 function Restyle.refreshStatusBar(ui)
     local footer = ui.view and ui.view.footer
     if not (footer and footer.vertical_frame) then return end
+    if footer.has_no_mode and kindleText(footer) then
+        footer:set_has_no_mode()
+        if footer.mode == footer.mode_list.off and G_reader_settings:readSetting("reader_footer_mode") ~= footer.mode_list.off then
+            footer:applyFooterMode(footer.mode_list.page_progress)
+        end
+    end
     footer.footer_text_face = Font:getFace(footer.settings.text_font_face, footer.settings.text_font_size)
     footer.progress_bar.initial_pos_marker = footer.settings.initial_marker
     footer.progress_bar:updateStyle(not footer.settings.progress_style_thin)
@@ -1237,37 +1418,6 @@ local function coverPage(view)
     return cover.image
 end
 
-local HEADER_BAR = "kcui_header_progress_bar"
-
-local function hideHeaderBar(view, bb, x, y)
-    if G_reader_settings:isTrue(HEADER_BAR) then return end
-    local header_h = view.ui.document:getHeaderHeight()
-    if header_h > 0 then
-        bb:paintRect(x, y + header_h - 3, Screen:getWidth(), 7, Blitbuffer.COLOR_WHITE)
-    end
-end
-
-local function installHeaderBar()
-    if ReaderCoptListener._kcui_header_bar then return end
-    ReaderCoptListener._kcui_header_bar = true
-    local getAltStatusBarMenu = ReaderCoptListener.getAltStatusBarMenu
-    ReaderCoptListener.getAltStatusBarMenu = function(listener)
-        local menu = getAltStatusBarMenu(listener)
-        local _item, index = findItem(menu.sub_item_table, _("Chapter marks"))
-        table.insert(menu.sub_item_table, (index or #menu.sub_item_table) + 1, {
-            text = _("Progress bar"),
-            checked_func = function()
-                return G_reader_settings:isTrue(HEADER_BAR)
-            end,
-            callback = function()
-                G_reader_settings:flipNilOrFalse(HEADER_BAR)
-                UIManager:setDirty(listener.view.dialog, "ui")
-            end,
-        })
-        return menu
-    end
-end
-
 local function installQuietBar()
     if ReaderView._kcui_quiet_bar then return end
     ReaderView._kcui_quiet_bar = true
@@ -1296,7 +1446,7 @@ local function installQuietBar()
     ReaderView.recalculate = function(view)
         local page = view.state.page
         local quiet = view.ui.rolling and view.view_mode == "page" and view.footer_visible
-            and view.footer.settings.kcui_edges and view.footer.settings.progress_bar_position == "below"
+            and fullWidth(view.footer) and kindleText(view.footer) and view.footer.settings.progress_bar_position == "below"
             and page ~= 1 and view._kcui_turned_from ~= 1
             and not G_reader_settings:isTrue("avoid_flashing_ui")
             and not BD.mirroredUILayout() and not view.footer.settings.invert_progress_direction
@@ -1315,9 +1465,6 @@ local function installCoverPage()
     ReaderView.paintTo = function(view, bb, x, y)
         paintTo(view, bb, x, y)
         local ui = view.ui
-        if ui.rolling and view.view_mode == "page" then
-            hideHeaderBar(view, bb, x, y)
-        end
         if not (ui.rolling and view.view_mode == "page" and view.state.page == 1 and ui.document:getVisiblePageCount() == 1) then
             return
         end
@@ -1341,7 +1488,6 @@ end
 
 function Restyle.install()
     installStatusBar()
-    installHeaderBar()
     installQuietBar()
     installCoverPage()
     installMainMenu()

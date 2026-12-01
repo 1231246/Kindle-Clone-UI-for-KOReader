@@ -20,7 +20,6 @@ local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local TitleBar = require("ui/widget/titlebar")
-local Toolbar = require("kcui/toolbar")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
@@ -1037,7 +1036,7 @@ function SelectionBar:more()
     hl._highlight_buttons = filtered
     local ok, err = pcall(Selection.originalMenu, hl, index)
     hl._highlight_buttons = buttons
-    if not ok then error(err) end
+    if not ok then error(err, 0) end
 end
 
 function SelectionBar:onShow()
@@ -1231,8 +1230,26 @@ local function installDictionaryChooser()
     end
 end
 
+local function installInstantDictionaryClear()
+    local DictQuickLookup = require("ui/widget/dictquicklookup")
+    if DictQuickLookup._kcui_instant_clear then return end
+    DictQuickLookup._kcui_instant_clear = true
+    local onClose = DictQuickLookup.onClose
+    DictQuickLookup.onClose = function(self, ...)
+        local delay = G_defaults.ro.DELAY_CLEAR_HIGHLIGHT_S
+        G_defaults.ro.DELAY_CLEAR_HIGHLIGHT_S = 0
+        local ok, result = pcall(onClose, self, ...)
+        G_defaults.ro.DELAY_CLEAR_HIGHLIGHT_S = delay
+        if not ok then
+            error(result, 0)
+        end
+        return result
+    end
+end
+
 function Selection.install()
     installDictionaryChooser()
+    installInstantDictionaryClear()
     if ReaderHighlight._kcui_selection then return end
     ReaderHighlight._kcui_selection = true
 
@@ -1474,7 +1491,7 @@ function Selection.install()
         local ok, err = pcall(setBookmarkNote, bookmark, item_or_index, ...)
         UIManager.show = show
         InputDialog.new = new
-        if not ok then error(err) end
+        if not ok then error(err, 0) end
     end
 end
 

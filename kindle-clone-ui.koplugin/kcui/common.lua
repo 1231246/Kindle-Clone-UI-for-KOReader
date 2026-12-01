@@ -14,6 +14,8 @@ local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local sha2 = require("ffi/sha2")
 local C_ = require("gettext").pgettext
+local _ = require("gettext")
+local T = require("ffi/util").template
 local Device = require("device")
 local Screen = Device.screen
 
@@ -30,6 +32,10 @@ end
 
 function Units.ceil(units)
     return math.ceil(units * scale())
+end
+
+function Units.pixels(count)
+    return math.max(1, math.floor(count * Screen:getDPI() / REFERENCE_DPI + 0.5))
 end
 
 function Units.face(name, size)
@@ -70,6 +76,18 @@ function Paint.notch(bb, cx, edge_y, above, size, border)
         bb:paintRect(cx - half, y, 2 * half + 1, 1, Blitbuffer.COLOR_BLACK)
         if half > border then
             bb:paintRect(cx - half + border, y, 2 * (half - border) + 1, 1, Blitbuffer.COLOR_WHITE)
+        end
+    end
+end
+
+function Paint.sideNotch(bb, edge_x, cy, left, size, border)
+    local inset = math.ceil(border * math.sqrt(2))
+    for i = 0, size do
+        local half = size - i
+        local x = left and edge_x - i or edge_x + i
+        bb:paintRect(x, cy - half, 1, 2 * half + 1, Blitbuffer.COLOR_BLACK)
+        if half > inset then
+            bb:paintRect(x, cy - half + inset, 1, 2 * (half - inset) + 1, Blitbuffer.COLOR_WHITE)
         end
     end
 end
@@ -127,14 +145,16 @@ local function retarget(face, path)
     local ok, ftsize = pcall(Freetype.newFaceSize, path, face.size)
     if not ok then
         logger.warn("KindleFonts: cannot load", path, ftsize)
-        return
+        return false
     end
     face.ftsize = ftsize
     face.realname = path
     face.is_real_bold = Font:isRealBoldFont(path)
     face.embolden_half_strength = nil
+    face._hb_font_data = nil
+    face.fallbacks = nil
     face.hash = path .. face.size
-    Font.faces[face.hash] = face
+    return true
 end
 
 local function applyUIFont()
@@ -146,7 +166,6 @@ local function applyUIFont()
     KindleFonts.found.ui_heavy = findFace(KindleFonts.UI_FAMILY, true, "Heavy", true)
         or findFace(KindleFonts.UI_FAMILY, false, "Heavy", true)
     KindleFonts.found.ui_light = findFace(KindleFonts.UI_FAMILY, false, "Light", true)
-    KindleFonts.found.ui_heavy = findFace(KindleFonts.UI_FAMILY, false, "Heavy", true)
     KindleFonts.found.ui_italic = findFace(KindleFonts.UI_FAMILY, false, "Italic", true, true)
 
     if bold then
@@ -163,14 +182,20 @@ local function applyUIFont()
             Font.fontmap[name] = replacement[file]
         end
     end
-    local faces = {}
-    for _i, face in pairs(Font.faces) do
+    local stale = {}
+    for key, face in pairs(Font.faces) do
         if replacement[face.realname] then
-            faces[face] = true
+            local suffix = key:sub(1, #face.hash) == face.hash and key:sub(#face.hash + 1) or ""
+            table.insert(stale, { key = key, face = face, suffix = suffix })
         end
     end
-    for face in pairs(faces) do
-        retarget(face, replacement[face.realname])
+    for _i, entry in ipairs(stale) do
+        Font.faces[entry.key] = nil
+        if retarget(entry.face, replacement[entry.face.realname]) then
+            Font.faces[entry.face.hash .. entry.suffix] = entry.face
+        else
+            Font.faces[entry.key] = entry.face
+        end
     end
     CreDocument.header_font = KindleFonts.UI_FAMILY
 end
@@ -195,8 +220,8 @@ function KindleFonts.apply()
 end
 
 local GRAYS = {
-    light = { secondary = 0x77, inactive = 0x77, outline = 0x99, divider = 0xBB, selected = 0xDD },
-    dark = { secondary = 0x77, inactive = 0x77, outline = 0x88, divider = 0x99, selected = 0xBB },
+    light = { secondary = 0x76, large_secondary = 0x94, inactive = 0x76, outline = 0x99, divider = 0xBB, selected = 0xDD },
+    dark = { secondary = 0x8A, large_secondary = 0xA5, inactive = 0x8A, outline = 0x88, divider = 0x99, selected = 0xBB },
 }
 
 local Progress = {
@@ -256,6 +281,24 @@ function Airplane.isOn()
     return ok and on == true
 end
 
+local Names = {
+    KEY = "kcui_device_name",
+    DEFAULT = "KOReader",
+}
+
+function Names.get()
+    local name = G_reader_settings:readSetting(Names.KEY)
+    if type(name) ~= "string" then
+        return Names.DEFAULT
+    end
+    return name
+end
+
+function Names.searchLabel()
+    local name = Names.get()
+    return name == "" and _("Search…") or T(_("Search %1"), name)
+end
+
 local Navigation = {}
 
 function Navigation.home()
@@ -277,6 +320,13 @@ function Navigation.toLibrary(ui, after)
                 after(fm)
             end
         end
+    end)
+end
+
+function Navigation.toFolder(ui, folder)
+    UIManager:nextTick(function()
+        ui:onClose()
+        ui:showFileManager(folder .. "/")
     end)
 end
 
@@ -480,6 +530,7 @@ return {
     Dates = Dates,
     Airplane = Airplane,
     Navigation = Navigation,
+    Names = Names,
     Rotation = Rotation,
     Highlights = Highlights,
 }

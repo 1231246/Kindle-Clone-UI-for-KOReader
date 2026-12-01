@@ -45,7 +45,7 @@ local LABEL_X = 99
 local SUFFIX_GAP = 10
 local LAYOUT_COLUMNS = { 80, 544 }
 local OPTION_GAP = 29
-local SIZES ={ 31, 33, 35, 39, 44, 49, 55, 62, 69, 78, 87, 98, 110, 123 }
+local SIZES = { 31, 33, 35, 39, 44, 49, 55, 62, 69, 78, 87, 98, 110, 123 }
 local BOLD = { 0, 0.5, 1, 1.5, 2, 3 }
 local TIGHT, NORMAL, WIDE = 1, 2, 3
 local NORMAL_SPACING = { [5] = 123, [7] = 117 }
@@ -63,7 +63,7 @@ local BUILT_IN = {
     { name = _("Compact"), size = 3, spacing = TIGHT, lines = { count = 5, first = 18, pitch = 10.75, weight = 2, inset = 16 } },
     { name = _("Standard"), size = 5, spacing = NORMAL, lines = { count = 3, first = 20, pitch = 18, weight = 5, inset = 14 } },
 }
-local TABS = { _("Themes"), _("Font"), _("Layout"), _("Reset"), _("More") }
+local TABS = { _("Themes"), _("Font"), _("Layout"), _("Reset") }
 
 local Themes = {}
 
@@ -868,11 +868,6 @@ function Sheet:tapTabs(pos)
                 end
             elseif i == RESET_TAB then
                 self:confirmReset()
-            else
-                local ui = self.ui
-                UIManager:close(self)
-                ui.config.last_panel_index = viewModePanel(ui.config.options) or ui.config.last_panel_index
-                ui:handleEvent(Event:new("ShowConfigMenu"))
             end
             return
         end
@@ -1156,6 +1151,11 @@ end
 
 function Themes.askName(ui)
     UIManager:show(NameSheet:new{ ui = ui })
+end
+
+function Themes.showBottomMenu(ui)
+    ui.config.last_panel_index = viewModePanel(ui.config.options) or ui.config.last_panel_index
+    ui:handleEvent(Event:new("ShowConfigMenu"))
 end
 
 function Themes.show(ui, tab)

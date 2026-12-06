@@ -467,6 +467,7 @@ function Palette:paintTo(bb, x, y)
         if current then
             local label = TextWidget:new{ text = current.label, face = self.face }
             label:paintTo(bb, d.x + U(14), name_top + capTop(label, self.face, math.floor(self.name_h / 2)))
+            label:free()
         end
     end
     local drawer = item and (item.drawer == INVERT and LIGHTEN or item.drawer)
@@ -506,6 +507,7 @@ function Palette:paintStyleIcon(bb, rect, drawer, fill)
     local cap = math.floor(self.icon_face.size * 0.667 + 0.5)
     local cap_top = y + math.floor((size - cap) / 2)
     letter:paintTo(bb, x + math.floor((size - letter:getSize().w) / 2), cap_top - (letter:getBaseline() - cap))
+    letter:free()
     if drawer == TEXT_COLOR then
         paintTextColor(bb, Geom:new{ x = x, y = y, w = size, h = size }, fill)
     end
@@ -623,7 +625,25 @@ function SelectionBar:item()
     return self:resync() and self.ui.annotation.annotations[self.index]
 end
 
+function SelectionBar:releaseCells()
+    for _i, cell in ipairs(self.cells) do
+        if cell.label then
+            cell.label:free()
+        end
+    end
+end
+
+function SelectionBar:release()
+    self:releaseCells()
+    for _i, cell in ipairs(self.cells) do
+        if cell.icon then
+            cell.icon:free()
+        end
+    end
+end
+
 function SelectionBar:layout()
+    self:releaseCells()
     local cell_pad = U(18)
     local width = 0
     for _i, cell in ipairs(self.cells) do
@@ -1044,7 +1064,9 @@ function SelectionBar:onShow()
 end
 
 function SelectionBar:onCloseWidget()
-    UIManager:setDirty(nil, "ui", self:region())
+    local region = self:region()
+    self:release()
+    UIManager:setDirty(nil, "ui", region)
 end
 
 local function portableAnnotations(annotations)
@@ -1100,11 +1122,40 @@ local function restoreStyle(hl, item)
     item.color = Screen:isColorEnabled() and hl.view.highlight.saved_color or MONO_COLOR
 end
 
+local function positionKey(pos)
+    if type(pos) == "table" then
+        return tostring(pos.page) .. "," .. tostring(pos.x) .. "," .. tostring(pos.y)
+    end
+    return tostring(pos)
+end
+
+local function selectBarKey(view, hl, item)
+    return table.concat({
+        tostring(hl.highlight_idx),
+        item.is_tmp and "1" or "0",
+        tostring(item.color),
+        tostring(item.drawer),
+        positionKey(item.pos0),
+        positionKey(item.pos1),
+        tostring(view.state.page),
+        tostring(Screen:getWidth()),
+        tostring(Screen:getHeight()),
+    }, "\0")
+end
+
+local function dropSelectBar(hl)
+    local bar = hl and hl._kcui_select_bar
+    if bar then
+        hl._kcui_select_bar = nil
+        bar:release()
+    end
+end
+
 local function finishSelectMode(hl)
     local index = hl.highlight_idx
     local item = hl.ui.annotation.annotations[index]
     hl.select_mode = false
-    hl._kcui_select_bar = nil
+    dropSelectBar(hl)
     if item and item.is_tmp then
         item.is_tmp = nil
         restoreStyle(hl, item)
@@ -1130,7 +1181,7 @@ local SELECT_ACTIONS = {
         local item = hl.ui.annotation.annotations[hl.highlight_idx]
         local text = item and item.text
         hl.select_mode = false
-        hl._kcui_select_bar = nil
+        dropSelectBar(hl)
         if item and item.is_tmp then
             hl:deleteHighlight(hl.highlight_idx)
         else
@@ -1327,25 +1378,31 @@ function Selection.install()
         paintNoteMarks(view, bb)
         local hl = view.ui.highlight
         if not (hl and hl.select_mode and hl.highlight_idx) then
-            if hl then
-                hl._kcui_select_bar = nil
-            end
+            dropSelectBar(hl)
             return
         end
         local item = view.ui.annotation.annotations[hl.highlight_idx]
         if not item then return end
-        local bar = SelectionBar:new{
-            hl = hl,
-            pinned = true,
-            editing = true,
-            fragment = true,
-            index = not item.is_tmp and hl.highlight_idx or nil,
-        }
+        local key = selectBarKey(view, hl, item)
+        local bar = hl._kcui_select_bar
+        if not (bar and bar._kcui_key == key) then
+            dropSelectBar(hl)
+            bar = SelectionBar:new{
+                hl = hl,
+                pinned = true,
+                editing = true,
+                fragment = true,
+                index = not item.is_tmp and hl.highlight_idx or nil,
+            }
+            bar._kcui_key = key
+            hl._kcui_select_bar = bar
+        else
+            bar.boxes = annotationBoxes(hl, hl.highlight_idx)
+        end
         if #bar.boxes == 0 then
-            hl._kcui_select_bar = nil
+            dropSelectBar(hl)
             return
         end
-        hl._kcui_select_bar = bar
         bar:paintTo(bb)
     end
 
@@ -1370,7 +1427,7 @@ function Selection.install()
         if item and item.is_tmp then
             restoreStyle(hl, item)
         end
-        hl._kcui_select_bar = nil
+        dropSelectBar(hl)
         local result = extendSelection(hl, ...)
         local extended = hl.selected_text and hl.selected_text.is_extended
         hl._kcui_extended = not extended

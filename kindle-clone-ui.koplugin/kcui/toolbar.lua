@@ -31,7 +31,6 @@ local Box = Widget:extend{
     items = nil,
     width = nil,
     height = nil,
-    item_h = nil,
     sep_h = nil,
     pad_x = nil,
     pad_y = nil,
@@ -40,6 +39,22 @@ local Box = Widget:extend{
 
 function Box:getSize()
     return Geom:new{ w = self.width, h = self.height }
+end
+
+function Box:mark(kind, checked)
+    local name = kind .. (checked and "-selected" or "-unselected")
+    local icon = self.marks[name]
+    if not icon then
+        icon = ImageWidget:new{
+            original_in_nightmode = false,
+            file = DROPDOWN_ICONS .. "/" .. name .. ".svg",
+            width = self.check_size,
+            height = self.check_size,
+            alpha = true,
+        }
+        self.marks[name] = icon
+    end
+    return icon
 end
 
 function Box:paintTo(bb, x, y)
@@ -86,22 +101,24 @@ function Box:paintTo(bb, x, y)
             local text = item.widget
             item.y = cy - y
             local tx = x + b + self.pad_x
-            if item.checked_func then
-                local box = self.check_size
-                local icon = ImageWidget:new{
-                    original_in_nightmode = false,
-                    file = DROPDOWN_ICONS .. (item.checked_func() and "/checkbox-selected.svg" or "/checkbox-unselected.svg"),
-                    width = box,
-                    height = box,
-                    alpha = true,
-                }
-                icon:paintTo(bb, tx, cy + math.floor((self.item_h - box) / 2))
-                icon:free()
+            local box = self.check_size
+            local mark_y = cy + math.floor((item.h - box) / 2)
+            if item.mark then
+                local kind = item.mark == "radio" and "radio" or "checkbox"
+                self:mark(kind, item.checked_func()):paintTo(bb, x + self.width - b - self.pad_x - box, mark_y)
+            elseif item.checked_func then
+                self:mark("checkbox", item.checked_func()):paintTo(bb, tx, mark_y)
                 tx = tx + box + U(10)
             end
-            text:paintTo(bb, tx, cy + math.floor((self.item_h - text:getSize().h) / 2))
+            if item.lead_widget then
+                local lead = item.lead_widget:getSize()
+                local slot = self.lead_size
+                item.lead_widget:paintTo(bb, tx + math.floor((slot - lead.w) / 2), cy + math.floor((item.h - lead.h) / 2))
+                tx = tx + slot + self.lead_gap
+            end
+            text:paintTo(bb, tx, cy + math.floor((item.h - text:getSize().h) / 2))
             if item.extra_widget then
-                local main_top = cy + math.floor((self.item_h - text:getSize().h) / 2)
+                local main_top = cy + math.floor((item.h - text:getSize().h) / 2)
                 local main_cap = math.floor(text.face.size * 0.667 + 0.5)
                 local mid = main_top + text:getBaseline() - math.floor(main_cap / 2)
                 local right = x + self.width - b - self.pad_x
@@ -118,7 +135,7 @@ function Box:paintTo(bb, x, y)
             end
             if item.chevron_widget then
                 local chevron = item.chevron_widget:getSize()
-                item.chevron_widget:paintTo(bb, x + self.width - b - self.pad_x - chevron.w, cy + math.floor((self.item_h - chevron.h) / 2))
+                item.chevron_widget:paintTo(bb, x + self.width - b - self.pad_x - chevron.w, cy + math.floor((item.h - chevron.h) / 2))
             end
             cy = cy + item.h
         end
@@ -132,11 +149,29 @@ function Box:free()
         if item.extra_widget then item.extra_widget:free() end
         if item.extra_icon then item.extra_icon:free() end
         if item.chevron_widget then item.chevron_widget:free() end
+        if item.lead_widget then item.lead_widget:free() end
+    end
+    for _name, icon in pairs(self.marks) do
+        icon:free()
     end
 end
 
+local DROPDOWN_METRICS = {
+    font = 18,
+    small_font = 15,
+    pad_x = 27,
+    pad_y = 6,
+    sep_h = 14,
+    row_h = 44,
+    check = 16,
+    lead = 22,
+    lead_gap = 17,
+    trail_gap = 20,
+}
+
 local Dropdown = InputContainer:extend{
     buttons = nil,
+    metrics = nil,
     anchor_right = nil,
     anchor_top = nil,
     notch_x = nil,
@@ -160,6 +195,11 @@ local function flatten(buttons)
                         callback = button.callback,
                         hold_callback = button.hold_callback,
                         checked_func = button.checked_func,
+                        mark = button.mark,
+                        lead_icon = button.lead_icon,
+                        lead_size = button.lead_size,
+                        font_size = button.font_size,
+                        row_h = button.row_h,
                         text_func = button.text_func,
                         small = button.small,
                         heading = button.heading,
@@ -179,16 +219,21 @@ end
 
 function Dropdown:init()
     local items = flatten(self.buttons)
-    local face = U.face("cfont", 18)
-    local pad_x = U(27)
+    local m = {}
+    for key, value in pairs(DROPDOWN_METRICS) do
+        m[key] = self.metrics and self.metrics[key] or value
+    end
+    local face, small_face = U.face("cfont", m.font), U.face("cfont", m.small_font)
+    local pad_x, pad_y, sep_h = U(m.pad_x), U(m.pad_y), U(m.sep_h)
+    local check_size, lead_size, lead_gap = U(m.check), U(m.lead), U(m.lead_gap)
+    local trail_gap = U(m.trail_gap)
     local max_w = 0
-    local small_face = U.face("cfont", 15)
     for _i, item in ipairs(items) do
         if not item.separator then
             local compact = item.small or item.heading
             item.widget = TextWidget:new{
                 text = item.text,
-                face = compact and small_face or face,
+                face = item.font_size and U.face("cfont", item.font_size) or compact and small_face or face,
                 bold = item.heading,
                 fgcolor = item.heading and Gray.secondary
                     or item.enabled and Blitbuffer.COLOR_BLACK or Gray.inactive,
@@ -202,7 +247,18 @@ function Dropdown:init()
                     alpha = true,
                 }
             end
-            local extra_w = 0
+            local extra_w = item.mark and check_size + trail_gap or 0
+            if item.lead_icon then
+                local size = item.lead_size and U(item.lead_size) or lead_size
+                item.lead_widget = ImageWidget:new{
+                    original_in_nightmode = false,
+                    file = DROPDOWN_ICONS .. "/" .. item.lead_icon,
+                    width = size,
+                    height = size,
+                    alpha = true,
+                }
+                extra_w = extra_w + lead_size + lead_gap
+            end
             if item.chevron then
                 item.chevron_widget = ImageWidget:new{
                     original_in_nightmode = false,
@@ -211,11 +267,11 @@ function Dropdown:init()
                     height = U(15.7),
                     alpha = true,
                 }
-                extra_w = item.chevron_widget:getSize().w + U(20)
+                extra_w = extra_w + item.chevron_widget:getSize().w + trail_gap
             end
             if item.extra then
                 item.extra_widget = TextWidget:new{ text = item.extra.text, face = small_face }
-                extra_w = item.extra_widget:getSize().w + U(20)
+                extra_w = extra_w + item.extra_widget:getSize().w + trail_gap
                 if item.extra.icon then
                     item.extra_icon = ImageWidget:new{
                         original_in_nightmode = false,
@@ -233,43 +289,52 @@ function Dropdown:init()
         end
     end
     local border = U(1.5)
-    local check_size = U(16)
     local has_checks = false
     for _i, item in ipairs(items) do
-        if item.checked_func then has_checks = true end
+        if item.checked_func and not item.mark then has_checks = true end
     end
     if has_checks then
         max_w = max_w + check_size + U(10)
     end
-    local pad_y = U(6)
-    local sep_h = U(14)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-    local count, seps, smalls = 0, 0, 0
+    local row_h = U(m.row_h)
+    local small_h = math.floor(row_h * 0.6)
+    local seps, rows_h = 0, 0
     for _i, item in ipairs(items) do
-        if item.separator then seps = seps + 1
-        elseif item.small or item.heading then smalls = smalls + 1
-        else count = count + 1 end
+        if item.separator then
+            seps = seps + 1
+        else
+            item.h = item.row_h and U(item.row_h) or (item.small or item.heading) and small_h or row_h
+            rows_h = rows_h + item.h
+        end
     end
     local bottom = self.max_bottom or screen_h - U(20)
     local top = self.fit and math.min(self.anchor_top, U(70)) or self.anchor_top
     local available = bottom - top - 2 * (border + pad_y) - seps * sep_h
-    local item_h = math.min(U(44), math.floor(available / math.max(1, count + smalls * 0.6)))
-    local small_h = math.floor(item_h * 0.6)
-    for _i, item in ipairs(items) do
-        item.h = (item.small or item.heading) and small_h or item_h
+    if rows_h > available then
+        local fit = available / rows_h
+        rows_h = 0
+        for _i, item in ipairs(items) do
+            if not item.separator then
+                item.h = math.floor(item.h * fit)
+                rows_h = rows_h + item.h
+            end
+        end
     end
     local width = math.min(screen_w - 2 * U(21.27), math.max(self.min_width or math.floor(screen_w * 0.4), max_w + 2 * pad_x + 2 * border))
-    local height = 2 * (border + pad_y) + count * item_h + smalls * small_h + seps * sep_h
+    local height = 2 * (border + pad_y) + rows_h + seps * sep_h
     self.box = Box:new{
         items = items,
         width = width,
         height = height,
-        item_h = item_h,
         sep_h = sep_h,
         pad_x = pad_x,
         pad_y = pad_y,
         border = border,
         check_size = check_size,
+        marks = {},
+        lead_size = lead_size,
+        lead_gap = lead_gap,
     }
     self.box_x = self.anchor_left or (self.anchor_right - width)
     self.box_y = self.anchor_top
@@ -361,6 +426,7 @@ end
 function Dropdown:onCloseWidget()
     if self.on_close then self.on_close() end
     local region = self:region()
+    self.box:free()
     UIManager:setDirty("all", function()
         return "ui", region
     end)
@@ -759,7 +825,7 @@ function Toolbar.new(menu, w)
     return bar
 end
 
-function Toolbar.present(fn, anchor, skip)
+function Toolbar.present(fn, anchor, skip, arrange)
     local captured
     local orig_show = UIManager.show
     UIManager.show = function(um, widget, ...)
@@ -784,8 +850,12 @@ function Toolbar.present(fn, anchor, skip)
             UIManager:close(dropdown)
         end
     end
+    local rows, metrics = captured.buttons or {}, nil
+    if arrange then
+        rows, metrics = arrange(rows)
+    end
     local buttons = {}
-    for _i, row in ipairs(captured.buttons or {}) do
+    for _i, row in ipairs(rows) do
         local new_row = {}
         for _i, button in ipairs(row) do
             if skip and skip(button) then goto continue end
@@ -806,6 +876,7 @@ function Toolbar.present(fn, anchor, skip)
     end
     dropdown = Dropdown:new{
         buttons = buttons,
+        metrics = metrics,
         anchor_left = anchor.left,
         anchor_right = anchor.right,
         anchor_top = anchor.top,

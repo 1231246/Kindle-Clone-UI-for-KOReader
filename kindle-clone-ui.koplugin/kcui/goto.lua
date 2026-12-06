@@ -1202,13 +1202,22 @@ function Bookmarks.register(ui)
     })
 end
 
+local function pageBookmark(ui)
+    local bookmark = ui.bookmark
+    local index = bookmark and bookmark:getDogearBookmarkIndex(bookmark:getCurrentPageNumber())
+    return index and ui.annotation.annotations[index]
+end
+
+function Bookmarks.pageColor(ui)
+    local item = pageBookmark(ui)
+    return item and (fill(ui, item) or BLACK)
+end
+
 function Bookmarks.install()
     if ReaderDogear._kcui_marker then return end
     ReaderDogear._kcui_marker = true
     ReaderDogear.paintTo = function(dogear, bb, x, y)
-        local bookmark = dogear.ui.bookmark
-        local index = bookmark:getDogearBookmarkIndex(bookmark:getCurrentPageNumber())
-        local item = index and dogear.ui.annotation.annotations[index]
+        local item = pageBookmark(dogear.ui)
         local rect = markerRect()
         paintBookmark(bb, x + rect.x, y + rect.y, rect.w, rect.h, item and fill(dogear.ui, item))
     end
@@ -1313,6 +1322,7 @@ end
 GoTo.Bookmarks = Bookmarks
 GoTo.Notes = Notes
 GoTo.paintRibbon = paintBookmark
+GoTo.fillRibbon = paintRibbon
 GoTo.dismissReturn = ReturnBar.dismiss
 
 return GoTo

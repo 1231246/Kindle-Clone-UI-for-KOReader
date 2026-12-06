@@ -372,7 +372,23 @@ function WarmthPage:init()
     self:layout()
 end
 
+function WarmthPage:release()
+    for _i, row in ipairs(self.rows or {}) do
+        if row.title then row.title:free() end
+        if row.value then row.value:free() end
+    end
+    for _i, slider in ipairs(self.sliders or {}) do
+        if slider.label_widget then slider.label_widget:free() end
+        if slider.night_label then slider.night_label:free() end
+        for _j, entry in ipairs(slider.time_widgets or {}) do
+            entry.widget:free()
+            entry.word:free()
+        end
+    end
+end
+
 function WarmthPage:layout()
+    self:release()
     local w = self.dimen.w
     local mode = self:mode()
     local plugin = self:plugin()
@@ -861,6 +877,9 @@ end
 
 function WarmthPage:onCloseWidget()
     Cities.release()
+    self:release()
+    self.chevron:free()
+    self.small_chevron:free()
     if self.top.onCloseWidget then self.top:onCloseWidget() end
     UIManager:setDirty("all", "ui")
 end

@@ -34,6 +34,7 @@ local md5 = require("ffi/sha2").md5
 local sort = require("sort")
 local time = require("ui/time")
 local util = require("util")
+local BookMenu = require("kcui/bookmenu")
 local Common = require("kcui/common")
 local T = ffiUtil.template
 local Screen = Device.screen
@@ -1773,7 +1774,7 @@ local function showActions(widget, cx, cy)
     if series then
         return Series.showActions(widget.menu, series, anchor)
     end
-    Toolbar.present(function() widget.menu:onMenuHold(widget.entry) end, anchor)
+    Toolbar.present(function() widget.menu:onMenuHold(widget.entry) end, anchor, nil, BookMenu.arrange)
 end
 
 function Row:showActions()
@@ -2772,25 +2773,20 @@ local function sortSections(fm)
         },
         {
             title = _("View options"),
+            row_sizes = { 2 },
             rows = { {
                 layout(_("Grid"), "grid", Library.GRID),
                 layout(_("List"), "list", Library.LIST),
                 {
                     text = _("Group series"),
                     icon = "series",
-                    selected_icon = "toolbar/check-white",
+                    selected_icon = "checkbox-selected-active",
                     selected = grouping,
                     toggle = true,
                     action = function()
                         G_reader_settings:saveSetting(GROUP_SERIES, not grouping)
                         fm.file_chooser:refreshPath()
                     end,
-                },
-                {
-                    text = _("Collections"),
-                    icon = "collections",
-                    closes = true,
-                    action = function() fm.collections:onShowCollList() end,
                 },
             } },
         },

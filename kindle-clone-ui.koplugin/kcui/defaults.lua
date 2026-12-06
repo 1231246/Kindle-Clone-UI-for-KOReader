@@ -22,8 +22,11 @@ local Defaults = {}
 
 local LEGACY_APPLIED = "kcui_defaults_applied"
 local RESTYLED = "kcui_styles_version"
-local STYLES_VERSION = 4
 local FONT_RESET_VERSION = 3
+local LAYOUT_VERSION = 4
+local EMBEDDED_STYLE_VERSION = 5
+local STYLES_VERSION = EMBEDDED_STYLE_VERSION
+local QUICK_BUTTONS_VERSION = 4
 local PREVIOUS_BOTTOM = 32
 local ROOT = debug.getinfo(1, "S").source:match("^@(.*)/kcui/defaults%.lua$")
 local WALLPAPERS = ROOT .. "/wallpapers"
@@ -134,7 +137,7 @@ local BOOK_STYLES = {
     copt_block_rendering_mode = 3,
     copt_render_dpi = 96,
     copt_status_line = 1,
-    copt_embedded_css = 1,
+    copt_embedded_css = 0,
     copt_embedded_fonts = 0,
     copt_smooth_scaling = 1,
     copt_nightmode_images = 0,
@@ -193,13 +196,18 @@ local function styleChanges()
     for _i, change in ipairs(Themes.marginChanges()) do
         table.insert(changes, change)
     end
+    for _i, change in ipairs(changes) do
+        change.version = LAYOUT_VERSION
+    end
+    table.insert(changes, { key = "copt_embedded_css", from = 1, to = 0, version = EMBEDDED_STYLE_VERSION })
     return changes
 end
 
-local function replacePreviousStyles(settings)
+local function replacePreviousStyles(settings, since)
     local replaced = {}
     for _i, change in ipairs(styleChanges()) do
-        if not replaced[change.key] and sameStyle(settings:readSetting(change.key), change.from) then
+        if change.version > since and not replaced[change.key]
+                and sameStyle(settings:readSetting(change.key), change.from) then
             settings:saveSetting(change.key, type(change.to) == "table" and util.tableDeepCopy(change.to) or change.to)
             replaced[change.key] = true
         end
@@ -251,7 +259,7 @@ function Defaults.refreshBookStyles(ui)
     if not doc_settings then return end
     local restyled = tonumber(doc_settings:readSetting(RESTYLED)) or 0
     if restyled >= STYLES_VERSION then return end
-    replacePreviousStyles(doc_settings)
+    replacePreviousStyles(doc_settings, restyled)
     if restyled < FONT_RESET_VERSION then
         resetFont(doc_settings)
     end
@@ -629,9 +637,22 @@ function Defaults.apply()
         end
         applied.status_font_version = STATUS_FONT_VERSION
     end
-    if (tonumber(applied.styles_version) or 0) < STYLES_VERSION then
-        replacePreviousStyles(G_reader_settings)
-        Themes.forgetCustom()
+    if not applied.rotation_unlocked then
+        require("kcui/rotation").setLocked(false)
+        applied.rotation_unlocked = true
+    end
+    if (tonumber(applied.quick_buttons_version) or 0) < QUICK_BUTTONS_VERSION then
+        for _i, key in ipairs(require("kcui/panel").Quick.KEYS) do
+            G_reader_settings:delSetting(key)
+        end
+        applied.quick_buttons_version = QUICK_BUTTONS_VERSION
+    end
+    local styles_version = tonumber(applied.styles_version) or 0
+    if styles_version < STYLES_VERSION then
+        replacePreviousStyles(G_reader_settings, styles_version)
+        if styles_version < LAYOUT_VERSION then
+            Themes.forgetCustom()
+        end
         applied.styles_version = STYLES_VERSION
     end
     State.saveApplied(applied)

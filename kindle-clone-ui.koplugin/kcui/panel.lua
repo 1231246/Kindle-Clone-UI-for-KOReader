@@ -23,6 +23,7 @@ local UIManager = require("ui/uimanager")
 local Widget = require("ui/widget/widget")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local _ = require("gettext")
+local BookMenu = require("kcui/bookmenu")
 local Common = require("kcui/common")
 local Rotation = require("kcui/rotation")
 local T = require("ffi/util").template
@@ -476,10 +477,12 @@ function More.readingProgress(ui)
     return More.readingPosition() == "page" and "none" or DEFAULT_PROGRESS
 end
 
-function More.dropdown(area, buttons, keep_open)
+function More.dropdown(area, buttons, keep_open, metrics, on_close)
     local notch = U(Common.Paint.NOTCH)
     UIManager:show(Toolbar.Dropdown:new{
         buttons = buttons,
+        metrics = metrics,
+        on_close = on_close,
         anchor_right = Screen:getWidth() - U(8),
         anchor_top = area.y + math.floor(area.h / 2) + U(18) + notch,
         notch_x = area.x + math.floor(area.w / 2),
@@ -490,29 +493,41 @@ end
 
 function More.progressItems(ui)
     local tracking = More.tracksReadingTime(ui)
-    local function choice(option, current, key, other, other_key)
+    local function available(option)
+        return tracking or not option.timed
+    end
+    local function replacement(options)
+        for _i, option in ipairs(options) do
+            if option.id ~= "page" and available(option) then
+                return option.id
+            end
+        end
+        return "none"
+    end
+    local function choice(option, current, key, other)
         return {
             text = option.text,
-            enabled = tracking or not option.timed,
+            enabled = available(option),
             keep_menu_open = true,
             checked_func = function() return current() == option.id end,
             callback = function()
                 local value = current() == option.id and "none" or option.id
                 G_reader_settings:saveSetting(key, value)
-                if value == "page" and other() == "page" then
-                    G_reader_settings:saveSetting(other_key, "none")
+                if value == "page" and other.current() == "page" then
+                    G_reader_settings:saveSetting(other.key, replacement(other.options))
                 end
                 UIManager:setDirty("all", "ui")
             end,
         }
     end
-    local function progress() return More.readingProgress(ui) end
+    local left = { key = PROGRESS, options = PROGRESS_OPTIONS, current = function() return More.readingProgress(ui) end }
+    local right = { key = POSITION, options = POSITION_OPTIONS, current = More.readingPosition }
     local items = { left = {}, right = {} }
-    for _i, option in ipairs(PROGRESS_OPTIONS) do
-        table.insert(items.left, choice(option, progress, PROGRESS, More.readingPosition, POSITION))
+    for _i, option in ipairs(left.options) do
+        table.insert(items.left, choice(option, left.current, left.key, right))
     end
-    for _i, option in ipairs(POSITION_OPTIONS) do
-        table.insert(items.right, choice(option, More.readingPosition, POSITION, progress, PROGRESS))
+    for _i, option in ipairs(right.options) do
+        table.insert(items.right, choice(option, right.current, right.key, left))
     end
     items.bar = {
         text = _("Progress bar"),
@@ -558,7 +573,7 @@ function More.progressMenu(ui)
     return list
 end
 
-function More.showProgress(ui, area)
+function More.showProgress(ui, area, panel)
     local rows = {}
     for i, section in ipairs(More.progressSections(ui)) do
         if i > 1 then
@@ -571,7 +586,12 @@ function More.showProgress(ui, area)
             table.insert(rows, { item })
         end
     end
-    More.dropdown(area, rows, true)
+    panel:setFooterHidden(true)
+    More.dropdown(area, rows, true, nil, function()
+        if UIManager:isWidgetShown(panel) then
+            panel:setFooterHidden(false)
+        end
+    end)
 end
 
 function More.resetBook(ui)
@@ -601,31 +621,98 @@ function More.disableTouch()
     })
 end
 
+local function hasPageTurnButtons()
+    if not Device:hasKeys() then return false end
+    for _code, key in pairs(Device.input and Device.input.event_map or {}) do
+        if type(key) == "string" and key:match("^[LR]Pg") then
+            return true
+        end
+    end
+    return false
+end
+
 function More.show(ui, panel, area)
     local function leave()
         UIManager:close(panel)
     end
-    local function action(text, run)
-        return { { text = text, callback = function()
+    local function button(text, run)
+        return { text = text, callback = function()
             leave()
             run()
-        end } }
+        end }
     end
-    local buttons = {
-        filemanagerutil.genStatusButtonsRow(ui.doc_settings, leave),
+    local function action(text, icon, run)
+        local entry = button(text, run)
+        entry.lead_icon = icon
+        return { entry }
+    end
+    local function book(role, text, run)
+        return { BookMenu.item(role, button(text, run)) }
+    end
+    local rows = {
         {},
-        { ui.collections:genAddToCollectionButton(ui.document.file, leave) },
-        action(_("Book information"), function() ui.bookinfo:onShowBookInfo() end),
-        action(_("Book description"), function() ui.bookinfo:onShowBookDescription() end),
-        action(_("Book cover"), function() ui.bookinfo:onShowBookCover() end),
-        action(_("Reset book"), function() More.resetBook(ui) end),
+        { BookMenu.item("collections", ui.collections:genAddToCollectionButton(ui.document.file, leave)) },
+        {},
+        book("info", _("Book information"), function() ui.bookinfo:onShowBookInfo() end),
+        book("description", _("Book description"), function() ui.bookinfo:onShowBookDescription() end),
+        book("cover", _("Book cover"), function() ui.bookinfo:onShowBookCover() end),
+        book("reset", _("Reset book"), function() More.resetBook(ui) end),
+        {},
+        { {
+            text = _("Customize bottom of page"),
+            lead_icon = "expand.svg",
+            chevron = true,
+            callback = function() More.showProgress(ui, area, panel) end,
+        } },
         {},
     }
-    table.insert(buttons, { { text = _("Bottom of page"), chevron = true, callback = function() More.showProgress(ui, area) end } })
-    if Device:hasKeys() then
-        table.insert(buttons, action(_("Turn off touchscreen"), More.disableTouch))
+    if hasPageTurnButtons() then
+        table.insert(rows, { {
+            text = _("Invert page-turn buttons"),
+            lead_icon = "swap.svg",
+            mark = "check",
+            checked_func = function() return G_reader_settings:isTrue("input_invert_page_turn_keys") end,
+            callback = function()
+                leave()
+                ui:handleEvent(Event:new("SwapPageTurnButtons"))
+            end,
+        } })
     end
-    More.dropdown(area, buttons)
+    if Device:hasKeys() then
+        table.insert(rows, action(_("Turn off touchscreen"), "device.svg", More.disableTouch))
+    end
+    local buttons = BookMenu.statusRows(filemanagerutil.genStatusButtonsRow(ui.doc_settings, leave), leave, BookMenu.STATUS_FONT)
+    table.move(rows, 1, #rows, #buttons + 1, buttons)
+    More.dropdown(area, buttons, false, BookMenu.METRICS)
+end
+
+local FRONT_BOOKMARK = { box = 30, x = 10.3, y = 8, w = 12.5, h = 17.7, notch = 3.35 }
+
+local BookmarksIcon = Widget:extend{
+    image = nil,
+    ui = nil,
+}
+
+function BookmarksIcon:getSize()
+    return self.image:getSize()
+end
+
+function BookmarksIcon:paintTo(bb, x, y)
+    local GoTo = require("kcui/goto")
+    local color = GoTo.Bookmarks.pageColor(self.ui)
+    if color then
+        local scale = self.image:getSize().w / FRONT_BOOKMARK.box
+        local function px(value)
+            return math.floor(value * scale + 0.5)
+        end
+        GoTo.fillRibbon(bb, x + px(FRONT_BOOKMARK.x), y + px(FRONT_BOOKMARK.y),
+            px(FRONT_BOOKMARK.w), px(FRONT_BOOKMARK.h), px(FRONT_BOOKMARK.notch), color)
+    end
+    self.image:paintTo(bb, x, y)
+end
+
+function BookmarksIcon:free()
+    self.image:free()
 end
 
 local READER_TOOLS = {
@@ -634,6 +721,7 @@ local READER_TOOLS = {
     {
         icon = "bookmarks",
         keep_open = true,
+        shows_page_bookmark = true,
         run = function(ui, panel, area)
             require("kcui/goto").Bookmarks.show(ui, area, function() UIManager:close(panel) end)
         end,
@@ -644,13 +732,24 @@ local READER_TOOLS = {
 
 local READER_ICON = 22.81
 
-local function readerTools(w, center_y)
+local function readerTools(ui, w, center_y)
     local size = U(READER_ICON)
     local spacing = U(48.52)
     local right_center = w - U(24.94)
     local tools = {}
     for i, tool in ipairs(READER_TOOLS) do
         local cx = right_center - (#READER_TOOLS - i) * spacing
+        local icon = ImageWidget:new{
+            original_in_nightmode = false,
+            file = ICONS .. "/reader/" .. tool.icon .. ".svg",
+            width = size,
+            height = size,
+            alpha = true,
+        }
+        if tool.shows_page_bookmark then
+            icon = BookmarksIcon:new{ image = icon, ui = ui }
+        end
+        icon.overlap_offset = { cx - math.floor(size / 2), center_y - math.floor(size / 2) }
         table.insert(tools, {
             run = tool.run,
             keep_open = tool.keep_open,
@@ -660,14 +759,7 @@ local function readerTools(w, center_y)
                 w = spacing,
                 h = spacing,
             },
-            widget = ImageWidget:new{
-                original_in_nightmode = false,
-                file = ICONS .. "/reader/" .. tool.icon .. ".svg",
-                width = size,
-                height = size,
-                alpha = true,
-                overlap_offset = { cx - math.floor(size / 2), center_y - math.floor(size / 2) },
-            },
+            widget = icon,
         })
     end
     return tools
@@ -714,7 +806,7 @@ function TopBar.home(ui, window, tap_menu)
             overlap_offset = { 0, bar_h + row_h - border },
         })
     end
-    local tools = tap_menu and readerTools(w, bar_h + row_h - U(Toolbar.BACK_ROW_CENTER)) or {}
+    local tools = tap_menu and readerTools(ui, w, bar_h + row_h - U(Toolbar.BACK_ROW_CENTER)) or {}
     for _i, tool in ipairs(tools) do
         table.insert(layout, tool.widget)
     end
@@ -948,16 +1040,6 @@ local function openFolder(ui, folder)
     end
     closeAbove(ui)
     ui.file_chooser:changeToPath(folder)
-end
-
-local function hasPageTurnButtons()
-    if not Device:hasKeys() then return false end
-    for _code, key in pairs(Device.input and Device.input.event_map or {}) do
-        if type(key) == "string" and key:match("^[LR]Pg") then
-            return true
-        end
-    end
-    return false
 end
 
 local function openMenuEntry(panel, key)
@@ -1312,22 +1394,12 @@ function Quick.ready(entry, ui)
 end
 
 function Quick.defaults(ui)
-    local list = { "orientation" }
-    local extras = 0
-    for _i, id in ipairs({ "localsend", "bluetooth" }) do
-        if Quick.supported(by_id[id], ui) then
-            table.insert(list, id)
-            extras = extras + 1
-        end
+    local transfer = Quick.supported(by_id.localsend, ui) and "localsend"
+        or Quick.supported(by_id.calibre, ui) and "calibre"
+    if not transfer then
+        return { "orientation", "statistics", "dark_mode", "settings" }
     end
-    if Quick.supported(by_id.calibre, ui) then
-        table.insert(list, "calibre")
-    end
-    local rest = extras == 2 and { "dark_mode", "collections", "settings" } or { "collections", "dark_mode", "settings" }
-    for _i, id in ipairs(rest) do
-        table.insert(list, id)
-    end
-    return list
+    return { "orientation", transfer, "dark_mode", "settings", "bookmarks", "statistics", "dictionary", "exit" }
 end
 
 local function lastIndex(id)
@@ -1763,16 +1835,26 @@ function Panel:paintTo(bb, x, y)
         self.title:paintTo(bb, self.title_x, self.title_y)
     end
     bb:paintRect(0, self.panel_h - self.bottom_line, w, self.bottom_line, Blitbuffer.COLOR_BLACK)
-    if self.footer then
+    if self.footer and not self.footer_hidden then
         paintFooter(bb, self.footer, w)
     end
 end
 
+function Panel:footerRegion()
+    return Geom:new{ x = 0, y = self.footer.y, w = self.dimen.w, h = self.footer.height }
+end
+
 function Panel:dirtyRegions(fn)
     fn(Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.panel_h })
-    if self.footer then
-        fn(Geom:new{ x = 0, y = self.footer.y, w = self.dimen.w, h = self.footer.height })
+    if self.footer and not self.footer_hidden then
+        fn(self:footerRegion())
     end
+end
+
+function Panel:setFooterHidden(hidden)
+    if not self.footer or self.footer_hidden == hidden then return end
+    self.footer_hidden = hidden
+    UIManager:setDirty(hidden and self.ui or self, "ui", self:footerRegion())
 end
 
 function Panel:toggleAutoBrightness(slider)
@@ -1821,7 +1903,7 @@ end
 
 function Panel:onTapPanel(_ev, ges)
     local pos = ges.pos
-    if self.footer and pos.y >= self.footer.y then
+    if self.footer and not self.footer_hidden and pos.y >= self.footer.y then
         for _i, button in ipairs(self.footer.buttons) do
             if button.rect:contains(pos) then
                 UIManager:close(self)

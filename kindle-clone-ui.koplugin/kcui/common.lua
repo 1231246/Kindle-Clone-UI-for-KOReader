@@ -69,19 +69,24 @@ function Paint.disc(bb, cx, cy, r, color)
     bb:paintCircle(cx, cy, r, Blitbuffer.COLOR_DARK_GRAY, Units.ceil(1))
 end
 
+local function diagonalInset(border)
+    return math.ceil(border * math.sqrt(2))
+end
+
 function Paint.notch(bb, cx, edge_y, above, size, border)
+    local inset = diagonalInset(border)
     for i = 0, size do
         local half = size - i
         local y = above and edge_y + i or edge_y - i
         bb:paintRect(cx - half, y, 2 * half + 1, 1, Blitbuffer.COLOR_BLACK)
-        if half > border then
-            bb:paintRect(cx - half + border, y, 2 * (half - border) + 1, 1, Blitbuffer.COLOR_WHITE)
+        if half > inset then
+            bb:paintRect(cx - half + inset, y, 2 * (half - inset) + 1, 1, Blitbuffer.COLOR_WHITE)
         end
     end
 end
 
 function Paint.sideNotch(bb, edge_x, cy, left, size, border)
-    local inset = math.ceil(border * math.sqrt(2))
+    local inset = diagonalInset(border)
     for i = 0, size do
         local half = size - i
         local x = left and edge_x - i or edge_x + i
@@ -162,10 +167,8 @@ local function applyUIFont()
     if not regular then return end
     local bold = findFace(KindleFonts.UI_FAMILY, true)
     KindleFonts.found.ui_regular, KindleFonts.found.ui_bold = regular, bold
-    KindleFonts.found.ui_medium = findFace(KindleFonts.UI_FAMILY, false, "Medium", true)
     KindleFonts.found.ui_heavy = findFace(KindleFonts.UI_FAMILY, true, "Heavy", true)
         or findFace(KindleFonts.UI_FAMILY, false, "Heavy", true)
-    KindleFonts.found.ui_light = findFace(KindleFonts.UI_FAMILY, false, "Light", true)
     KindleFonts.found.ui_italic = findFace(KindleFonts.UI_FAMILY, false, "Italic", true, true)
 
     if bold then

@@ -57,6 +57,7 @@ KindleFonts.apply()
 Common.Rotation.install()
 Panel.install()
 require("kcui/settings").install()
+require("kcui/bookmenu").install()
 require("kcui/restyle").install()
 require("kcui/selection").install()
 Library.install()
@@ -329,10 +330,10 @@ local function decorate(menu, active, orig_init)
         local title = menu._manager:getCollectionTitle(name)
         header = Toolbar.titleHeader(Screen:getWidth(), title, count,
             function()
-                if menu._manager.coll_list then
-                    menu.close_callback()
-                else
+                if menu._kcui_from_list then
                     menu:onReturn()
+                else
+                    menu.close_callback()
                 end
             end,
             nil,
@@ -409,6 +410,16 @@ FileManagerCollection.onShowCollList = function(manager, selection, caller_callb
     return result
 end
 
+local orig_coll_list_choice = FileManagerCollection.onCollListChoice
+FileManagerCollection.onCollListChoice = function(list, item)
+    local manager = list._manager
+    local opening = manager.selected_collections == nil
+    orig_coll_list_choice(list, item)
+    if opening and manager.booklist_menu then
+        manager.booklist_menu._kcui_from_list = true
+    end
+end
+
 local orig_add_button = FileManagerCollection.genAddToCollectionButton
 FileManagerCollection.genAddToCollectionButton = function(manager, ...)
     local button = orig_add_button(manager, ...)
@@ -452,6 +463,7 @@ local function flashBlackOnWake()
     asleep = false
     Screen.bb:fill(Screen.night_mode and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK)
     Screen:refreshFast(0, 0, Screen:getWidth(), Screen:getHeight())
+    Screen:refreshWaitForLast()
     UIManager:setDirty("all", "full")
 end
 

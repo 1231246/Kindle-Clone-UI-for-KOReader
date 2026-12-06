@@ -4,6 +4,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
 local DocSettings = require("docsettings")
 local Event = require("ui/event")
+local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
@@ -22,7 +23,9 @@ local UIManager = require("ui/uimanager")
 local Widget = require("ui/widget/widget")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local _ = require("gettext")
+local BookMenu = require("kcui/bookmenu")
 local Common = require("kcui/common")
+local Rotation = require("kcui/rotation")
 local T = require("ffi/util").template
 local Screen = Device.screen
 local Airplane = Common.Airplane
@@ -34,13 +37,19 @@ local U = Common.U
 local ICONS = debug.getinfo(1, "S").source:match("^@(.*)/kcui/panel%.lua$") .. "/icons"
 local PROGRESS = "kcui_reading_progress"
 local POSITION = "kcui_reading_position"
-local PROGRESS_BAR = "kcui_progress_bar"
 local DEFAULT_PROGRESS = "page"
 local TIMED_PROGRESS = "chapter_time"
 local DEFAULT_POSITION = "percentage"
-local CHARGING_RECHECK = 5
+local RECHECK_DELAY = 5
 local CHARGING_EVENTS = { onCharging = true, onNotCharging = false }
-local charging_listeners = setmetatable({}, { __mode = "k" })
+local STATUS_EVENTS = {
+    onNetworkConnecting = true,
+    onNetworkConnected = true,
+    onNetworkDisconnecting = true,
+    onNetworkDisconnected = true,
+    onLocalSendChanged = true,
+}
+local live_bars = setmetatable({}, { __mode = "k" })
 local PROGRESS_OPTIONS = {
     { id = "chapter_time", text = _("Time left in chapter"), timed = true },
     { id = "book_time", text = _("Time left in book"), timed = true },
@@ -152,9 +161,9 @@ local function status(face, hide_network, color, ui, hide_localsend)
     local text_h = text:getSize().h
     local wifi_size = math.floor(text_h * 0.95)
     local wifi = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/wifi-three.svg", width = wifi_size, height = wifi_size, alpha = true }
-    local airplane = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/status/AirplaneMode.svg", width = wifi_size, height = wifi_size, alpha = true }
+    local airplane = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/status/airplane-mode.svg", width = wifi_size, height = wifi_size, alpha = true }
     local localsend_size = math.floor(wifi_size * 0.66)
-    local localsend = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/status/LocalSend.svg", width = localsend_size, height = localsend_size, alpha = true }
+    local localsend = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/status/localsend.svg", width = localsend_size, height = localsend_size, alpha = true }
     local icon = BatteryIcon:new{ height = U(14), width = U(27.4), nudge = U(0.56) }
     local widget = HorizontalGroup:new{ align = "center" }
     return {
@@ -213,10 +222,10 @@ local function keepCurrent(bar, window, update)
     local function recheck()
         redraw()
     end
-    local function chargingChanged(charging)
+    local function changed(charging)
         redraw(charging)
         UIManager:unschedule(recheck)
-        UIManager:scheduleIn(CHARGING_RECHECK, recheck)
+        UIManager:scheduleIn(RECHECK_DELAY, recheck)
     end
     local function schedule()
         scheduled = true
@@ -229,8 +238,8 @@ local function keepCurrent(bar, window, update)
         redraw()
         schedule()
     end
-    bar.kcui_charging_changed = chargingChanged
-    charging_listeners[bar] = true
+    bar.kcui_changed = changed
+    live_bars[bar] = true
     local paintTo = bar.paintTo
     function bar:paintTo(bb, x, y)
         painted = true
@@ -248,7 +257,7 @@ local function keepCurrent(bar, window, update)
     function bar:onCloseWidget()
         UIManager:unschedule(tick)
         UIManager:unschedule(recheck)
-        charging_listeners[bar] = nil
+        live_bars[bar] = nil
         scheduled = false
     end
     update()
@@ -328,19 +337,10 @@ function TopBar.new(ui, window, no_chevron, hide_network, hide_localsend)
         right.overlap_offset = { w - right_pad - right:getSize().w, center_y - math.floor(right:getSize().h / 2) }
     end
 
-    local function refresh()
-        update()
-        UIManager:setDirty(window(), "ui", bar.dimen)
-    end
-
     function bar:onTapMenu()
         ui.menu:onShowMenu()
         return true
     end
-
-    bar.onNetworkConnected = refresh
-    bar.onNetworkDisconnected = refresh
-    bar.onLocalSendChanged = refresh
 
     keepCurrent(bar, window, update)
     return bar
@@ -362,7 +362,7 @@ end
 function ExpandedHeader:paintTo(bb, x, y)
     bb:paintRect(x, y, self.width, self.height, Blitbuffer.COLOR_WHITE)
     self.title:paintTo(bb, x + self.left, y + self.title_cap_top - capOffset(self.title, self.title_face))
-    local line_top = y + self.when_cap_top
+    local line_top = y + (self.title.text == "" and self.title_cap_top or self.when_cap_top)
     local tx = x + self.left
     self.when:paintTo(bb, tx, line_top - capOffset(self.when, self.when_face))
     local cap_line = math.floor(self.when_face.size * 0.667 + 0.5)
@@ -389,6 +389,8 @@ function TopBar.expanded(ui, window)
     local black = Blitbuffer.COLOR_BLACK
     local title_face = U.face("cfont", 19)
     local face = U.face("cfont", 17)
+    local name = Common.Names.get()
+    local title_cap_top, when_cap_top = U(19.9), U(47.2)
     local header = ExpandedHeader:new{
         width = w,
         title_face = title_face,
@@ -396,14 +398,14 @@ function TopBar.expanded(ui, window)
         left = U(17.4),
         right = U(17.9),
         pct_gap = U(7.7),
-        title_cap_top = U(19.9),
-        when_cap_top = U(47.2),
+        title_cap_top = title_cap_top,
+        when_cap_top = when_cap_top,
         pct_cap_top = U(18.9),
         battery_top = U(17.9),
-        height = U(80),
+        height = U(80) - (name == "" and when_cap_top - title_cap_top or 0),
     }
     header.title = TextWidget:new{
-        text = G_reader_settings:readSetting("kcui_device_name") or "KOReader",
+        text = name,
         face = title_face,
         bold = true,
         fgcolor = black,
@@ -414,7 +416,7 @@ function TopBar.expanded(ui, window)
     header.battery = BatteryIcon:new{ height = U(14), width = U(27.4) }
     local network_size = U(17)
     header.wifi = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/wifi-three.svg", width = network_size, height = network_size, alpha = true }
-    header.airplane = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/status/AirplaneMode.svg", width = network_size, height = network_size, alpha = true }
+    header.airplane = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/status/airplane-mode.svg", width = network_size, height = network_size, alpha = true }
     local bar = InputContainer:new{
         dimen = Geom:new{ w = w, h = header.height },
         header,
@@ -432,7 +434,7 @@ function TopBar.expanded(ui, window)
         header.pct:setText(Device:hasBattery() and capacity .. "%" or "")
         header.battery.capacity = capacity
         header.battery.charging = Device:hasBattery() and charging
-        header.battery.low = not header.battery.charging and capacity <= 10
+        header.battery.low = Device:hasBattery() and not header.battery.charging and capacity <= 10
     end
     keepCurrent(bar, window, update)
     return bar
@@ -475,14 +477,12 @@ function More.readingProgress(ui)
     return More.readingPosition() == "page" and "none" or DEFAULT_PROGRESS
 end
 
-function More.progressBarShown()
-    return G_reader_settings:nilOrTrue(PROGRESS_BAR)
-end
-
-function More.dropdown(area, buttons, keep_open)
+function More.dropdown(area, buttons, keep_open, metrics, on_close)
     local notch = U(Common.Paint.NOTCH)
     UIManager:show(Toolbar.Dropdown:new{
         buttons = buttons,
+        metrics = metrics,
+        on_close = on_close,
         anchor_right = Screen:getWidth() - U(8),
         anchor_top = area.y + math.floor(area.h / 2) + U(18) + notch,
         notch_x = area.x + math.floor(area.w / 2),
@@ -491,44 +491,107 @@ function More.dropdown(area, buttons, keep_open)
     })
 end
 
-function More.showProgress(ui, area)
+function More.progressItems(ui)
     local tracking = More.tracksReadingTime(ui)
-    local rows = {}
-    local function choice(option, current, key, other, other_key)
-        return { {
+    local function available(option)
+        return tracking or not option.timed
+    end
+    local function replacement(options)
+        for _i, option in ipairs(options) do
+            if option.id ~= "page" and available(option) then
+                return option.id
+            end
+        end
+        return "none"
+    end
+    local function choice(option, current, key, other)
+        return {
             text = option.text,
-            enabled = tracking or not option.timed,
+            enabled = available(option),
+            keep_menu_open = true,
             checked_func = function() return current() == option.id end,
             callback = function()
                 local value = current() == option.id and "none" or option.id
                 G_reader_settings:saveSetting(key, value)
-                if value == "page" and other() == "page" then
-                    G_reader_settings:saveSetting(other_key, "none")
+                if value == "page" and other.current() == "page" then
+                    G_reader_settings:saveSetting(other.key, replacement(other.options))
                 end
                 UIManager:setDirty("all", "ui")
             end,
-        } }
+        }
     end
-    local function progress() return More.readingProgress(ui) end
-    table.insert(rows, { { text = _("Bottom left"), heading = true } })
-    for _i, option in ipairs(PROGRESS_OPTIONS) do
-        table.insert(rows, choice(option, progress, PROGRESS, More.readingPosition, POSITION))
+    local left = { key = PROGRESS, options = PROGRESS_OPTIONS, current = function() return More.readingProgress(ui) end }
+    local right = { key = POSITION, options = POSITION_OPTIONS, current = More.readingPosition }
+    local items = { left = {}, right = {} }
+    for _i, option in ipairs(left.options) do
+        table.insert(items.left, choice(option, left.current, left.key, right))
     end
-    table.insert(rows, {})
-    table.insert(rows, { { text = _("Bottom right"), heading = true } })
-    for _i, option in ipairs(POSITION_OPTIONS) do
-        table.insert(rows, choice(option, More.readingPosition, POSITION, progress, PROGRESS))
+    for _i, option in ipairs(right.options) do
+        table.insert(items.right, choice(option, right.current, right.key, left))
     end
-    table.insert(rows, {})
-    table.insert(rows, { {
+    items.bar = {
         text = _("Progress bar"),
-        checked_func = More.progressBarShown,
+        keep_menu_open = true,
+        checked_func = function() return require("kcui/restyle").progressBarShown() end,
         callback = function()
-            G_reader_settings:flipNilOrTrue(PROGRESS_BAR)
+            require("kcui/restyle").toggleProgressBar()
             UIManager:setDirty("all", "ui")
         end,
-    } })
-    More.dropdown(area, rows, true)
+    }
+    return items
+end
+
+local function menuHeading(text)
+    return {
+        text = text,
+        enabled = false,
+        font_func = function(size)
+            return Font:getFace(Common.Fonts.found.ui_bold or "smallinfofontbold", math.floor(size * 0.85))
+        end,
+    }
+end
+
+function More.progressSections(ui)
+    local items = More.progressItems(ui)
+    return {
+        { title = _("Bottom left"), items = items.left },
+        { title = _("Bottom right"), items = items.right },
+        { items = { items.bar } },
+    }
+end
+
+function More.progressMenu(ui)
+    local list = {}
+    for _i, section in ipairs(More.progressSections(ui)) do
+        if section.title then
+            table.insert(list, menuHeading(section.title))
+        end
+        table.move(section.items, 1, #section.items, #list + 1, list)
+        list[#list].separator = true
+    end
+    list[#list].separator = nil
+    return list
+end
+
+function More.showProgress(ui, area, panel)
+    local rows = {}
+    for i, section in ipairs(More.progressSections(ui)) do
+        if i > 1 then
+            table.insert(rows, {})
+        end
+        if section.title then
+            table.insert(rows, { { text = section.title, heading = true } })
+        end
+        for _j, item in ipairs(section.items) do
+            table.insert(rows, { item })
+        end
+    end
+    panel:setFooterHidden(true)
+    More.dropdown(area, rows, true, nil, function()
+        if UIManager:isWidgetShown(panel) then
+            panel:setFooterHidden(false)
+        end
+    end)
 end
 
 function More.resetBook(ui)
@@ -558,31 +621,98 @@ function More.disableTouch()
     })
 end
 
+local function hasPageTurnButtons()
+    if not Device:hasKeys() then return false end
+    for _code, key in pairs(Device.input and Device.input.event_map or {}) do
+        if type(key) == "string" and key:match("^[LR]Pg") then
+            return true
+        end
+    end
+    return false
+end
+
 function More.show(ui, panel, area)
     local function leave()
         UIManager:close(panel)
     end
-    local function action(text, run)
-        return { { text = text, callback = function()
+    local function button(text, run)
+        return { text = text, callback = function()
             leave()
             run()
-        end } }
+        end }
     end
-    local buttons = {
-        filemanagerutil.genStatusButtonsRow(ui.doc_settings, leave),
+    local function action(text, icon, run)
+        local entry = button(text, run)
+        entry.lead_icon = icon
+        return { entry }
+    end
+    local function book(role, text, run)
+        return { BookMenu.item(role, button(text, run)) }
+    end
+    local rows = {
         {},
-        { ui.collections:genAddToCollectionButton(ui.document.file, leave) },
-        action(_("Book information"), function() ui.bookinfo:onShowBookInfo() end),
-        action(_("Book description"), function() ui.bookinfo:onShowBookDescription() end),
-        action(_("Book cover"), function() ui.bookinfo:onShowBookCover() end),
-        action(_("Reset book"), function() More.resetBook(ui) end),
+        { BookMenu.item("collections", ui.collections:genAddToCollectionButton(ui.document.file, leave)) },
+        {},
+        book("info", _("Book information"), function() ui.bookinfo:onShowBookInfo() end),
+        book("description", _("Book description"), function() ui.bookinfo:onShowBookDescription() end),
+        book("cover", _("Book cover"), function() ui.bookinfo:onShowBookCover() end),
+        book("reset", _("Reset book"), function() More.resetBook(ui) end),
+        {},
+        { {
+            text = _("Customize bottom of page"),
+            lead_icon = "expand.svg",
+            chevron = true,
+            callback = function() More.showProgress(ui, area, panel) end,
+        } },
         {},
     }
-    table.insert(buttons, { { text = _("Bottom of page"), chevron = true, callback = function() More.showProgress(ui, area) end } })
-    if Device:hasKeys() then
-        table.insert(buttons, action(_("Turn off touchscreen"), More.disableTouch))
+    if hasPageTurnButtons() then
+        table.insert(rows, { {
+            text = _("Invert page-turn buttons"),
+            lead_icon = "swap.svg",
+            mark = "check",
+            checked_func = function() return G_reader_settings:isTrue("input_invert_page_turn_keys") end,
+            callback = function()
+                leave()
+                ui:handleEvent(Event:new("SwapPageTurnButtons"))
+            end,
+        } })
     end
-    More.dropdown(area, buttons)
+    if Device:hasKeys() then
+        table.insert(rows, action(_("Turn off touchscreen"), "device.svg", More.disableTouch))
+    end
+    local buttons = BookMenu.statusRows(filemanagerutil.genStatusButtonsRow(ui.doc_settings, leave), leave, BookMenu.STATUS_FONT)
+    table.move(rows, 1, #rows, #buttons + 1, buttons)
+    More.dropdown(area, buttons, false, BookMenu.METRICS)
+end
+
+local FRONT_BOOKMARK = { box = 30, x = 10.3, y = 8, w = 12.5, h = 17.7, notch = 3.35 }
+
+local BookmarksIcon = Widget:extend{
+    image = nil,
+    ui = nil,
+}
+
+function BookmarksIcon:getSize()
+    return self.image:getSize()
+end
+
+function BookmarksIcon:paintTo(bb, x, y)
+    local GoTo = require("kcui/goto")
+    local color = GoTo.Bookmarks.pageColor(self.ui)
+    if color then
+        local scale = self.image:getSize().w / FRONT_BOOKMARK.box
+        local function px(value)
+            return math.floor(value * scale + 0.5)
+        end
+        GoTo.fillRibbon(bb, x + px(FRONT_BOOKMARK.x), y + px(FRONT_BOOKMARK.y),
+            px(FRONT_BOOKMARK.w), px(FRONT_BOOKMARK.h), px(FRONT_BOOKMARK.notch), color)
+    end
+    self.image:paintTo(bb, x, y)
+end
+
+function BookmarksIcon:free()
+    self.image:free()
 end
 
 local READER_TOOLS = {
@@ -591,6 +721,7 @@ local READER_TOOLS = {
     {
         icon = "bookmarks",
         keep_open = true,
+        shows_page_bookmark = true,
         run = function(ui, panel, area)
             require("kcui/goto").Bookmarks.show(ui, area, function() UIManager:close(panel) end)
         end,
@@ -601,13 +732,24 @@ local READER_TOOLS = {
 
 local READER_ICON = 22.81
 
-local function readerTools(w, center_y)
+local function readerTools(ui, w, center_y)
     local size = U(READER_ICON)
     local spacing = U(48.52)
     local right_center = w - U(24.94)
     local tools = {}
     for i, tool in ipairs(READER_TOOLS) do
         local cx = right_center - (#READER_TOOLS - i) * spacing
+        local icon = ImageWidget:new{
+            original_in_nightmode = false,
+            file = ICONS .. "/reader/" .. tool.icon .. ".svg",
+            width = size,
+            height = size,
+            alpha = true,
+        }
+        if tool.shows_page_bookmark then
+            icon = BookmarksIcon:new{ image = icon, ui = ui }
+        end
+        icon.overlap_offset = { cx - math.floor(size / 2), center_y - math.floor(size / 2) }
         table.insert(tools, {
             run = tool.run,
             keep_open = tool.keep_open,
@@ -617,14 +759,7 @@ local function readerTools(w, center_y)
                 w = spacing,
                 h = spacing,
             },
-            widget = ImageWidget:new{
-                original_in_nightmode = false,
-                file = ICONS .. "/reader/" .. tool.icon .. ".svg",
-                width = size,
-                height = size,
-                alpha = true,
-                overlap_offset = { cx - math.floor(size / 2), center_y - math.floor(size / 2) },
-            },
+            widget = icon,
         })
     end
     return tools
@@ -671,7 +806,7 @@ function TopBar.home(ui, window, tap_menu)
             overlap_offset = { 0, bar_h + row_h - border },
         })
     end
-    local tools = tap_menu and readerTools(w, bar_h + row_h - U(Toolbar.BACK_ROW_CENTER)) or {}
+    local tools = tap_menu and readerTools(ui, w, bar_h + row_h - U(Toolbar.BACK_ROW_CENTER)) or {}
     for _i, tool in ipairs(tools) do
         table.insert(layout, tool.widget)
     end
@@ -857,6 +992,511 @@ local function paintFooter(bb, footer, w)
     end
 end
 
+local QUICK_BUTTONS = "kcui_quick_buttons"
+local QUICK_FIRST = "orientation"
+local QUICK_LAST = { "sleep", "exit" }
+
+local Quick = {
+    MAX = 8,
+    REQUIRED = "settings",
+    KEYS = { QUICK_BUTTONS },
+    FOLDER = "folder:",
+    COLLECTION = "collection:",
+}
+
+local function pluginWith(handler)
+    for _name, instance in pairs(require("pluginloader").loaded_plugins or {}) do
+        if type(instance) == "table" and instance[handler] then
+            return instance
+        end
+    end
+end
+
+local function redrawLater(panel, after)
+    for _i, delay in ipairs({ 1, 3 }) do
+        UIManager:scheduleIn(delay, function()
+            if after then after() end
+            if not UIManager:isWidgetShown(panel) then return end
+            panel:buildActions()
+            UIManager:setDirty(panel, function()
+                return "ui", Geom:new{ x = 0, y = 0, w = panel.dimen.w, h = panel.panel_h }
+            end)
+        end)
+    end
+end
+
+local function closeAbove(ui)
+    for _ = 1, 10 do
+        local top = UIManager:getNthTopWidget(1)
+        if not top or top == ui then return end
+        UIManager:close(top)
+    end
+end
+
+local function openFolder(ui, folder)
+    if ui.document then
+        Common.Navigation.toFolder(ui, folder)
+        return
+    end
+    closeAbove(ui)
+    ui.file_chooser:changeToPath(folder)
+end
+
+local function openMenuEntry(panel, key)
+    if not panel.on_settings then return end
+    panel.on_settings()
+    local menu = panel.ui.menu
+    local touch = menu.menu_container and menu.menu_container[1]
+    if not (touch and touch.tab_item_table) then return end
+    for index, tab in ipairs(touch.tab_item_table) do
+        for _i, item in ipairs(tab) do
+            if item.id == key then
+                touch:switchMenuTab(index)
+                touch:onMenuSelect(item)
+                return
+            end
+        end
+    end
+end
+
+local function calibreWireless()
+    local wireless = package.loaded["wireless"]
+    if type(wireless) == "table" and wireless.connect then
+        return wireless
+    end
+end
+
+local function calibreReady()
+    local inbox = G_reader_settings:readSetting("inbox_dir")
+    return G_reader_settings:nilOrTrue("calibre_wireless") and inbox ~= nil
+        and require("libs/libkoreader-lfs").attributes(inbox, "mode") == "directory"
+end
+
+local function calibreTile(panel)
+    local function connected()
+        local wireless = calibreWireless()
+        return wireless ~= nil and wireless.calibre_socket ~= nil
+    end
+    return {
+        icon = function() return connected() and "calibre-on.svg" or "calibre-off.svg" end,
+        label = _("Calibre"),
+        toggle = true,
+        run = function()
+            if not calibreReady() then
+                UIManager:close(panel)
+                openMenuEntry(panel, "calibre")
+                return
+            end
+            if connected() then
+                panel.ui.calibre:onCloseWirelessConnection()
+            else
+                panel.ui.calibre:onStartWirelessConnection()
+            end
+            redrawLater(panel)
+        end,
+    }
+end
+
+local function settingToggle(id, supported, setting, event, icon, label)
+    return {
+        id = id,
+        supported = supported,
+        build = function(panel)
+            return {
+                icon = function() return G_reader_settings:isTrue(setting) and icon .. "-on.svg" or icon .. "-off.svg" end,
+                label = label,
+                toggle = true,
+                run = function() panel.ui:handleEvent(Event:new(event)) end,
+            }
+        end,
+    }
+end
+
+local function action(id, icon, label, run)
+    return {
+        id = id,
+        build = function(panel)
+            return { icon = icon, label = label, run = function() run(panel.ui) end }
+        end,
+    }
+end
+
+local function localSend(ui)
+    return ui and (ui.localsend or ui.LocalSend)
+end
+
+local function bluetoothPlugin(ui)
+    return ui and (ui.bluetooth or ui.Bluetooth)
+end
+
+local function bluetoothTile(panel)
+    local bluetooth = bluetoothPlugin(panel.ui)
+    local connected
+    local function refresh()
+        local ok, on = pcall(bluetooth.isBluetoothOn, bluetooth)
+        connected = nil
+        if not (ok and on) then return end
+        pcall(function()
+            if bluetooth:isMTKDevice() then
+                for _i, dev in ipairs(bluetooth:getPairedDevices()) do
+                    if dev.connected then
+                        connected = dev.name
+                        break
+                    end
+                end
+            else
+                local mac, name = bluetooth:getSavedDeviceMAC()
+                if mac and bluetooth:executeCommandWithTimeout("bluetoothctl info " .. mac, 2):match("Connected:%s*yes") then
+                    connected = name or mac
+                end
+            end
+        end)
+    end
+    refresh()
+    return {
+        icon = function() return bluetooth.is_bluetooth_on and "bluetooth-on.svg" or "bluetooth-off.svg" end,
+        label = function()
+            if not bluetooth.is_bluetooth_on then return _("Off") end
+            return connected or _("On")
+        end,
+        toggle = true,
+        run = function()
+            local switch = bluetooth.is_bluetooth_on and bluetooth.onBluetoothOff or bluetooth.onBluetoothOn
+            if switch then
+                switch(bluetooth)
+            end
+            refresh()
+        end,
+    }
+end
+
+local function localSendTile(panel)
+    local localsend = localSend(panel.ui)
+    local function running()
+        local ok, on = pcall(localsend.isRunning, localsend)
+        return ok and on
+    end
+    return {
+        icon = function() return running() and "localsend-on.svg" or "localsend-off.svg" end,
+        label = function() return running() and _("On") or _("Off") end,
+        toggle = true,
+        run = function()
+            localsend:onToggleLocalSend()
+            redrawLater(panel, function() UIManager:broadcastEvent(Event:new("LocalSendChanged")) end)
+        end,
+    }
+end
+
+local function hitsAction(action, pos)
+    for _i, rect in ipairs(action.hits or {}) do
+        if rect:contains(pos) then return true end
+    end
+    return false
+end
+
+local function rotationTile(panel)
+    local function choose(action)
+        Rotation.setLocked(true)
+        local size = panel.action_size
+        local anchor = Geom:new{ x = action.cx - math.floor(size / 2), y = action.top, w = size, h = size }
+        Rotation.showMenu{
+            anchor = anchor,
+            is_button = function(pos) return hitsAction(action, pos) end,
+            portrait_only = panel.ui.document == nil,
+            on_pick = function(mode)
+                UIManager:close(panel)
+                UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
+            end,
+            on_button = function()
+                Rotation.unlock(function() UIManager:close(panel) end)
+                panel:refreshActions()
+            end,
+        }
+    end
+    return {
+        icon = function() return Rotation.locked() and "orientation-lock-on.svg" or "orientation-lock-off.svg" end,
+        label = _("Rotation Lock"),
+        toggle = true,
+        run = function(action)
+            if Rotation.locked() then
+                Rotation.unlock(function() UIManager:close(panel) end)
+            else
+                choose(action)
+            end
+        end,
+        hold = choose,
+    }
+end
+
+local CATALOG = {
+    action("collections", "collections.svg", _("Collections"), function(ui) ui.collections:onShowCollList() end),
+    action("bookmarks", "bookmarks.svg", _("Bookmarks"), function(ui) ui:handleEvent(Event:new("ShowBookmarkBrowser")) end),
+    {
+        id = "dark_mode",
+        build = function()
+            return {
+                icon = function() return G_reader_settings:isTrue("night_mode") and "dark-mode-on.svg" or "dark-mode-off.svg" end,
+                label = _("Dark Mode"),
+                toggle = true,
+                run = function() UIManager:broadcastEvent(Event:new("ToggleNightMode")) end,
+            }
+        end,
+    },
+    {
+        id = "settings",
+        build = function(panel)
+            return {
+                icon = "settings-off.svg",
+                label = _("All Settings"),
+                run = function() if panel.on_settings then panel.on_settings() end end,
+            }
+        end,
+    },
+    {
+        id = "wifi",
+        supported = function() return Device:hasWifiToggle() end,
+        build = function(panel)
+            return {
+                icon = function() return NetworkMgr:isWifiOn() and "wifi-on.svg" or "wifi-off.svg" end,
+                label = _("Wi-Fi"),
+                toggle = true,
+                run = function()
+                    panel.ui:handleEvent(Event:new("ToggleWifi"))
+                    redrawLater(panel)
+                end,
+            }
+        end,
+    },
+    { id = "bluetooth", supported = bluetoothPlugin, build = bluetoothTile },
+    { id = "localsend", supported = localSend, build = localSendTile },
+    { id = "calibre", build = calibreTile },
+    { id = "orientation", build = rotationTile },
+    settingToggle("page_turn", hasPageTurnButtons,
+        "input_invert_page_turn_keys", "SwapPageTurnButtons", "page-turn", _("Invert Buttons")),
+    action("statistics", "statistics.svg", _("Statistics"), function(ui) ui.statistics:onShowReaderProgress() end),
+    action("calendar", "calendar.svg", _("Calendar"), function(ui) ui.statistics:onShowCalendarView() end),
+    action("dictionary", "dictionary.svg", _("Dictionary"), function(ui) ui.dictionary:onShowDictionaryLookup() end),
+    action("wikipedia", "wikipedia.svg", _("Wikipedia"), function(ui) ui.wikipedia:onShowWikipediaLookup() end),
+    {
+        id = "zlibrary",
+        supported = function() return pluginWith("onZlibrarySearch") ~= nil end,
+        build = function()
+            return { icon = "shop.svg", label = _("Z-Library"), run = function() pluginWith("onZlibrarySearch"):onZlibrarySearch() end }
+        end,
+    },
+    {
+        id = "appstore",
+        supported = function() return pluginWith("onOpenAppStoreMenu") ~= nil end,
+        build = function()
+            return { icon = "app-store.svg", label = _("App Store"), run = function() pluginWith("onOpenAppStoreMenu"):onOpenAppStoreMenu() end }
+        end,
+    },
+    {
+        id = "sleep",
+        supported = function() return Device:canSuspend() end,
+        build = function(panel)
+            return { icon = "sleep.svg", label = _("Sleep"), run = function() panel.ui:handleEvent(Event:new("RequestSuspend")) end }
+        end,
+    },
+    {
+        id = "exit",
+        build = function(panel)
+            return {
+                icon = "exit.svg",
+                label = _("Exit"),
+                run = function()
+                    UIManager:show(ConfirmBox:new{
+                        text = _("Exit KOReader?"),
+                        ok_text = _("Exit"),
+                        ok_callback = function() panel.ui:handleEvent(Event:new("Exit")) end,
+                    })
+                end,
+            }
+        end,
+    },
+}
+
+local UI_MODULES = {
+    calibre = "calibre",
+    collections = "collections",
+    bookmarks = "collections",
+    statistics = "statistics",
+    calendar = "statistics",
+    dictionary = "dictionary",
+    wikipedia = "wikipedia",
+}
+
+local by_id = {}
+for _i, entry in ipairs(CATALOG) do
+    by_id[entry.id] = entry
+end
+
+function Quick.entries()
+    return CATALOG
+end
+
+function Quick.folderName(path)
+    return path:match("([^/]+)/*$") or path
+end
+
+local function folderEntry(path)
+    return {
+        id = Quick.FOLDER .. path,
+        ready = function()
+            return require("libs/libkoreader-lfs").attributes(path, "mode") == "directory"
+        end,
+        build = function(panel)
+            return {
+                icon = "folder.svg",
+                label = Quick.folderName(path),
+                run = function() openFolder(panel.ui, path) end,
+            }
+        end,
+    }
+end
+
+local function collectionEntry(name)
+    return {
+        id = Quick.COLLECTION .. name,
+        ready = function(ui)
+            return ui ~= nil and ui.collections ~= nil and require("readcollection").coll[name] ~= nil
+        end,
+        build = function(panel)
+            return {
+                icon = "favorites.svg",
+                label = panel.ui.collections:getCollectionTitle(name),
+                run = function() panel.ui.collections:onShowColl(name) end,
+            }
+        end,
+    }
+end
+
+function Quick.entry(id)
+    if by_id[id] then
+        return by_id[id]
+    end
+    if id:sub(1, #Quick.FOLDER) == Quick.FOLDER then
+        return folderEntry(id:sub(#Quick.FOLDER + 1))
+    end
+    if id:sub(1, #Quick.COLLECTION) == Quick.COLLECTION then
+        return collectionEntry(id:sub(#Quick.COLLECTION + 1))
+    end
+end
+
+function Quick.supported(entry, ui)
+    local module = UI_MODULES[entry.id]
+    if module and not (ui and ui[module]) then return false end
+    return entry.supported == nil or entry.supported(ui) and true or false
+end
+
+function Quick.ready(entry, ui)
+    return Quick.supported(entry, ui) and (entry.ready == nil or entry.ready(ui))
+end
+
+function Quick.defaults(ui)
+    local transfer = Quick.supported(by_id.localsend, ui) and "localsend"
+        or Quick.supported(by_id.calibre, ui) and "calibre"
+    if not transfer then
+        return { "orientation", "statistics", "dark_mode", "settings" }
+    end
+    return { "orientation", transfer, "dark_mode", "settings", "bookmarks", "statistics", "dictionary", "exit" }
+end
+
+local function lastIndex(id)
+    for index, last in ipairs(QUICK_LAST) do
+        if last == id then return index end
+    end
+end
+
+local function arranged(list)
+    local ordered, last = {}, {}
+    for _i, id in ipairs(list) do
+        local index = lastIndex(id)
+        if index then
+            last[index] = id
+        elseif id == QUICK_FIRST then
+            table.insert(ordered, 1, id)
+        else
+            table.insert(ordered, id)
+        end
+    end
+    for index = 1, #QUICK_LAST do
+        if last[index] then table.insert(ordered, last[index]) end
+    end
+    return ordered
+end
+
+function Quick.menuOrder(ui)
+    local order, seen = {}, { [Quick.REQUIRED] = true }
+    local function add(id)
+        if not seen[id] and Quick.supported(by_id[id], ui) then
+            seen[id] = true
+            table.insert(order, by_id[id])
+        end
+    end
+    for _i, id in ipairs(Quick.defaults(ui)) do
+        add(id)
+    end
+    add("localsend")
+    local rest = {}
+    for _i, entry in ipairs(CATALOG) do
+        table.insert(rest, entry.id)
+    end
+    for _i, id in ipairs(arranged(rest)) do
+        add(id)
+    end
+    return order
+end
+
+function Quick.chosen(ui)
+    local saved = G_reader_settings:readSetting(QUICK_BUTTONS)
+    if type(saved) ~= "table" then
+        return Quick.defaults(ui)
+    end
+    local list, required = {}, false
+    for _i, id in ipairs(saved) do
+        if type(id) == "string" and Quick.entry(id) then
+            table.insert(list, id)
+            required = required or id == Quick.REQUIRED
+        end
+    end
+    if not required then
+        table.insert(list, Quick.REQUIRED)
+    end
+    return arranged(list)
+end
+
+function Quick.save(list)
+    G_reader_settings:saveSetting(QUICK_BUTTONS, list)
+end
+
+function Quick.shown(ui)
+    local list = {}
+    for _i, id in ipairs(Quick.chosen(ui)) do
+        if id ~= Quick.REQUIRED and #list < Quick.MAX - 1 and Quick.ready(Quick.entry(id), ui) then
+            table.insert(list, id)
+        end
+    end
+    table.insert(list, Quick.rows(#list + 1)[1], Quick.REQUIRED)
+    return list
+end
+
+function Quick.tiles(panel)
+    local tiles = {}
+    for _i, id in ipairs(Quick.shown(panel.ui)) do
+        table.insert(tiles, Quick.entry(id).build(panel))
+    end
+    return tiles
+end
+
+function Quick.rows(count)
+    if count <= 4 then
+        return { count }
+    end
+    local top = count < 8 and 3 or 4
+    return { top, count - top }
+end
+
 local Panel = InputContainer:extend{
     ui = nil,
     kind = "quick",
@@ -876,106 +1516,13 @@ function Panel:init()
     local top_h = self.top.dimen.h
     if self.kind == "quick" then
         local w = self.dimen.w
-        local collections = self.ui and self.ui.collections
         local half = math.floor(U(199.4) * (1 + U.fit()) / 2)
         local shift = top_h - U(80)
         local row1_top, row1_label = U(94) + shift, U(157) + shift
         local row2_top, row2_label = U(201.6) + shift, U(265) + shift
         local cx = math.floor(w / 2)
-        local localsend_tile
-        local localsend = self.ui and (self.ui.localsend or self.ui.LocalSend)
-        if localsend then
-            local function running()
-                local ok, on = pcall(localsend.isRunning, localsend)
-                return ok and on
-            end
-            localsend_tile = {
-                icon = function() return running() and "LocalSend-On.svg" or "LocalSend-Off.svg" end,
-                label = function() return running() and _("On") or _("Off") end,
-                toggle = true,
-                run = function()
-                    localsend:onToggleLocalSend()
-                    for _i, delay in ipairs({ 1, 3 }) do
-                        UIManager:scheduleIn(delay, function()
-                            UIManager:broadcastEvent(Event:new("LocalSendChanged"))
-                            if not UIManager:isWidgetShown(self) then return end
-                            self:buildActions()
-                            UIManager:setDirty(self, function()
-                                return "ui", Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.panel_h }
-                            end)
-                        end)
-                    end
-                end,
-            }
-        end
-        local bluetooth_tile
-        local bluetooth = self.ui and (self.ui.bluetooth or self.ui.Bluetooth)
-        if bluetooth then
-            local connected
-            local function refreshBluetooth()
-                local ok, on = pcall(bluetooth.isBluetoothOn, bluetooth)
-                connected = nil
-                if not (ok and on) then return end
-                pcall(function()
-                    if bluetooth:isMTKDevice() then
-                        for _i, dev in ipairs(bluetooth:getPairedDevices()) do
-                            if dev.connected then
-                                connected = dev.name
-                                break
-                            end
-                        end
-                    else
-                        local mac, name = bluetooth:getSavedDeviceMAC()
-                        if mac and bluetooth:executeCommandWithTimeout("bluetoothctl info " .. mac, 2):match("Connected:%s*yes") then
-                            connected = name or mac
-                        end
-                    end
-                end)
-            end
-            refreshBluetooth()
-            bluetooth_tile = {
-                icon = function() return bluetooth.is_bluetooth_on and "Bluetooth-On.svg" or "Bluetooth-Off.svg" end,
-                label = function()
-                    if not bluetooth.is_bluetooth_on then return _("Off") end
-                    return connected or _("On")
-                end,
-                toggle = true,
-                run = function()
-                    local switch = bluetooth.is_bluetooth_on and bluetooth.onBluetoothOff or bluetooth.onBluetoothOn
-                    if switch then
-                        switch(bluetooth)
-                    end
-                    refreshBluetooth()
-                end,
-            }
-        end
-        local dark_mode = {
-            icon = function() return G_reader_settings:isTrue("night_mode") and "Darkmode-On.svg" or "Darkmode-Off.svg" end,
-            label = _("Dark Mode"),
-            toggle = true,
-            run = function() UIManager:broadcastEvent(require("ui/event"):new("ToggleNightMode")) end,
-        }
-        local collections_action = {
-            icon = "Collections.svg",
-            label = _("Collections"),
-            run = function() if collections then collections:onShowCollList() end end,
-        }
-        local settings = {
-            icon = "Settings-Off.svg",
-            label = _("All Settings"),
-            run = function() if self.on_settings then self.on_settings() end end,
-        }
-        local actions = {}
-        if localsend_tile then table.insert(actions, localsend_tile) end
-        if bluetooth_tile then table.insert(actions, bluetooth_tile) end
-        local rows
-        if #actions == 2 then
-            for _i, tile in ipairs({ dark_mode, collections_action, settings }) do table.insert(actions, tile) end
-            rows = { 3, 2 }
-        else
-            for _i, tile in ipairs({ collections_action, dark_mode, settings }) do table.insert(actions, tile) end
-            rows = { #actions }
-        end
+        local actions = Quick.tiles(self)
+        local rows = Quick.rows(#actions)
         local index = 0
         for r, count in ipairs(rows) do
             local top, label_top = r == 1 and row1_top or row2_top, r == 1 and row1_label or row2_label
@@ -983,13 +1530,16 @@ function Panel:init()
             if count == 2 then
                 left, right = cx - math.floor(half / 2), cx + math.floor(half / 2)
             end
-            local spacing = (right - left) / (count - 1)
+            if count == 1 then
+                left = cx
+            end
+            local spacing = count > 1 and (right - left) / (count - 1) or 0
             for i = 1, count do
                 index = index + 1
                 local action = actions[index]
                 action.cx = left + math.floor(spacing * (i - 1) + 0.5)
                 action.top, action.label_top = top, label_top
-                action.max_w = math.min(U(170), math.floor(spacing) - U(8))
+                action.max_w = count > 1 and math.min(U(170), math.floor(spacing) - U(8)) or U(170)
             end
         end
         self.actions = actions
@@ -1192,6 +1742,7 @@ function Panel:adjustSlider(slider, x, jump)
     Panel.setSlider(self, slider, value)
     return true
 end
+
 function Panel:valueAt(slider, x)
     local d = U(33)
     local frac = (x - slider.x0 - math.floor(d / 2)) / math.max(1, slider.x1 - slider.x0 - d)
@@ -1245,9 +1796,21 @@ function Panel:buildActions()
             table.insert(action.lines, TextWidget:new{ text = rest, face = self.action_face, max_width = max_w })
         end
         action.line_h = math.floor(self.action_face.size * 1.3 + 0.5)
-        action.x = action.cx - U(80)
-        action.w = U(160)
         action.bottom = action.label_top + action.lines[1]:getSize().h + (#action.lines - 1) * action.line_h
+        local reach, label_w = U(6), 0
+        for _j, line in ipairs(action.lines) do
+            label_w = math.max(label_w, line:getSize().w)
+        end
+        action.hits = {
+            Geom:new{
+                x = action.cx - math.floor(self.action_size / 2) - reach, y = action.top - reach,
+                w = self.action_size + 2 * reach, h = self.action_size + 2 * reach,
+            },
+            Geom:new{
+                x = action.cx - math.floor(label_w / 2) - reach, y = action.label_top - reach,
+                w = label_w + 2 * reach, h = action.bottom - action.label_top + 2 * reach,
+            },
+        }
     end
 end
 
@@ -1272,16 +1835,26 @@ function Panel:paintTo(bb, x, y)
         self.title:paintTo(bb, self.title_x, self.title_y)
     end
     bb:paintRect(0, self.panel_h - self.bottom_line, w, self.bottom_line, Blitbuffer.COLOR_BLACK)
-    if self.footer then
+    if self.footer and not self.footer_hidden then
         paintFooter(bb, self.footer, w)
     end
 end
 
+function Panel:footerRegion()
+    return Geom:new{ x = 0, y = self.footer.y, w = self.dimen.w, h = self.footer.height }
+end
+
 function Panel:dirtyRegions(fn)
     fn(Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.panel_h })
-    if self.footer then
-        fn(Geom:new{ x = 0, y = self.footer.y, w = self.dimen.w, h = self.footer.height })
+    if self.footer and not self.footer_hidden then
+        fn(self:footerRegion())
     end
+end
+
+function Panel:setFooterHidden(hidden)
+    if not self.footer or self.footer_hidden == hidden then return end
+    self.footer_hidden = hidden
+    UIManager:setDirty(hidden and self.ui or self, "ui", self:footerRegion())
 end
 
 function Panel:toggleAutoBrightness(slider)
@@ -1296,13 +1869,41 @@ function Panel:toggleAutoBrightness(slider)
     repaint()
     UIManager:scheduleIn(1.5, repaint)
 end
+
+function Panel:actionAt(pos)
+    if self.kind ~= "quick" then return end
+    for _i, action in ipairs(self.actions) do
+        if hitsAction(action, pos) then
+            return action
+        end
+    end
+end
+
+function Panel:refreshActions()
+    if not UIManager:isWidgetShown(self) then return end
+    self:buildActions()
+    UIManager:setDirty(self, function()
+        return "ui", Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.panel_h }
+    end)
+end
+
 function Panel:onHoldPanel(_ev, ges)
     local slider = self:sliderAt(ges.pos)
-    return slider ~= nil and self:adjustSlider(slider, ges.pos.x, true)
+    if slider then
+        return self:adjustSlider(slider, ges.pos.x, true)
+    end
+    local action = self:actionAt(ges.pos)
+    if action and action.hold then
+        action.hold(action)
+        self:refreshActions()
+        return true
+    end
+    return false
 end
+
 function Panel:onTapPanel(_ev, ges)
     local pos = ges.pos
-    if self.footer and pos.y >= self.footer.y then
+    if self.footer and not self.footer_hidden and pos.y >= self.footer.y then
         for _i, button in ipairs(self.footer.buttons) do
             if button.rect:contains(pos) then
                 UIManager:close(self)
@@ -1357,22 +1958,13 @@ function Panel:onTapPanel(_ev, ges)
         return true
     end
     if self.kind == "quick" then
-        for _i, action in ipairs(self.actions) do
-            if pos.x >= action.x and pos.x < action.x + action.w
-                    and pos.y >= action.top - U(8) and pos.y <= action.bottom + U(8) then
-                if action.toggle then
-                    action.run()
-                    if not UIManager:isWidgetShown(self) then return true end
-                    self:buildActions()
-                    UIManager:setDirty(self, function()
-                        return "ui", Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.panel_h }
-                    end)
-                else
-                    UIManager:close(self)
-                    action.run()
-                end
-                break
-            end
+        local action = self:actionAt(pos)
+        if action and action.toggle then
+            action.run(action)
+            self:refreshActions()
+        elseif action then
+            UIManager:close(self)
+            action.run(action)
         end
         return true
     end
@@ -1443,9 +2035,9 @@ function Panel.install()
     UIManager.broadcastEvent = function(manager, event, ...)
         local handled = broadcastEvent(manager, event, ...)
         local charging = CHARGING_EVENTS[event.handler]
-        if charging ~= nil then
-            for bar in pairs(charging_listeners) do
-                bar.kcui_charging_changed(charging)
+        if charging ~= nil or STATUS_EVENTS[event.handler] then
+            for bar in pairs(live_bars) do
+                bar.kcui_changed(charging)
             end
         end
         return handled
@@ -1492,8 +2084,10 @@ function Panel.install()
 end
 
 Panel.TopBar = TopBar
+Panel.Quick = Quick
+Panel.progressItems = More.progressItems
+Panel.progressMenu = More.progressMenu
 Panel.readingProgress = More.readingProgress
 Panel.readingPosition = More.readingPosition
-Panel.progressBarShown = More.progressBarShown
 
 return Panel

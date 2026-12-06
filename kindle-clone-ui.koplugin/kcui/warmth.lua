@@ -337,6 +337,7 @@ function WarmthPage:hasLocation()
     return location ~= nil and location ~= "" and location ~= "Geysir"
         and G_reader_settings:readSetting("autowarmth_latitude") ~= nil
 end
+
 function WarmthPage:init()
     local w, h = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = w, h = h }
@@ -371,7 +372,23 @@ function WarmthPage:init()
     self:layout()
 end
 
+function WarmthPage:release()
+    for _i, row in ipairs(self.rows or {}) do
+        if row.title then row.title:free() end
+        if row.value then row.value:free() end
+    end
+    for _i, slider in ipairs(self.sliders or {}) do
+        if slider.label_widget then slider.label_widget:free() end
+        if slider.night_label then slider.night_label:free() end
+        for _j, entry in ipairs(slider.time_widgets or {}) do
+            entry.widget:free()
+            entry.word:free()
+        end
+    end
+end
+
 function WarmthPage:layout()
+    self:release()
     local w = self.dimen.w
     local mode = self:mode()
     local plugin = self:plugin()
@@ -649,6 +666,7 @@ function WarmthPage:hideSuggestions()
         self.suggestions = nil
     end
 end
+
 function WarmthPage:showSuggestions(dialog)
     local text = dialog:getInputText()
     local results = Cities.suggest(text, 5)
@@ -682,6 +700,7 @@ function WarmthPage:showSuggestions(dialog)
     }
     UIManager:show(self.suggestions)
 end
+
 function WarmthPage:locationFailed()
     local pending = self.pending_auto
     self.pending_auto = nil
@@ -691,6 +710,7 @@ function WarmthPage:locationFailed()
         self:refresh()
     end
 end
+
 function WarmthPage:applyLocation(text, dialog)
     local function done()
         self:hideSuggestions()
@@ -857,6 +877,9 @@ end
 
 function WarmthPage:onCloseWidget()
     Cities.release()
+    self:release()
+    self.chevron:free()
+    self.small_chevron:free()
     if self.top.onCloseWidget then self.top:onCloseWidget() end
     UIManager:setDirty("all", "ui")
 end

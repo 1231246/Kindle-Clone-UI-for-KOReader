@@ -1,7 +1,6 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
-local FileChooser = require("ui/widget/filechooser")
 local FileManager = require("apps/filemanager/filemanager")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
@@ -32,7 +31,6 @@ local Box = Widget:extend{
     items = nil,
     width = nil,
     height = nil,
-    item_h = nil,
     sep_h = nil,
     pad_x = nil,
     pad_y = nil,
@@ -41,6 +39,22 @@ local Box = Widget:extend{
 
 function Box:getSize()
     return Geom:new{ w = self.width, h = self.height }
+end
+
+function Box:mark(kind, checked)
+    local name = kind .. (checked and "-selected" or "-unselected")
+    local icon = self.marks[name]
+    if not icon then
+        icon = ImageWidget:new{
+            original_in_nightmode = false,
+            file = DROPDOWN_ICONS .. "/" .. name .. ".svg",
+            width = self.check_size,
+            height = self.check_size,
+            alpha = true,
+        }
+        self.marks[name] = icon
+    end
+    return icon
 end
 
 function Box:paintTo(bb, x, y)
@@ -87,22 +101,24 @@ function Box:paintTo(bb, x, y)
             local text = item.widget
             item.y = cy - y
             local tx = x + b + self.pad_x
-            if item.checked_func then
-                local box = self.check_size
-                local icon = ImageWidget:new{
-                    original_in_nightmode = false,
-                    file = DROPDOWN_ICONS .. (item.checked_func() and "/checkbox-selected.svg" or "/checkbox-unselected.svg"),
-                    width = box,
-                    height = box,
-                    alpha = true,
-                }
-                icon:paintTo(bb, tx, cy + math.floor((self.item_h - box) / 2))
-                icon:free()
+            local box = self.check_size
+            local mark_y = cy + math.floor((item.h - box) / 2)
+            if item.mark then
+                local kind = item.mark == "radio" and "radio" or "checkbox"
+                self:mark(kind, item.checked_func()):paintTo(bb, x + self.width - b - self.pad_x - box, mark_y)
+            elseif item.checked_func then
+                self:mark("checkbox", item.checked_func()):paintTo(bb, tx, mark_y)
                 tx = tx + box + U(10)
             end
-            text:paintTo(bb, tx, cy + math.floor((self.item_h - text:getSize().h) / 2))
+            if item.lead_widget then
+                local lead = item.lead_widget:getSize()
+                local slot = self.lead_size
+                item.lead_widget:paintTo(bb, tx + math.floor((slot - lead.w) / 2), cy + math.floor((item.h - lead.h) / 2))
+                tx = tx + slot + self.lead_gap
+            end
+            text:paintTo(bb, tx, cy + math.floor((item.h - text:getSize().h) / 2))
             if item.extra_widget then
-                local main_top = cy + math.floor((self.item_h - text:getSize().h) / 2)
+                local main_top = cy + math.floor((item.h - text:getSize().h) / 2)
                 local main_cap = math.floor(text.face.size * 0.667 + 0.5)
                 local mid = main_top + text:getBaseline() - math.floor(main_cap / 2)
                 local right = x + self.width - b - self.pad_x
@@ -119,7 +135,7 @@ function Box:paintTo(bb, x, y)
             end
             if item.chevron_widget then
                 local chevron = item.chevron_widget:getSize()
-                item.chevron_widget:paintTo(bb, x + self.width - b - self.pad_x - chevron.w, cy + math.floor((self.item_h - chevron.h) / 2))
+                item.chevron_widget:paintTo(bb, x + self.width - b - self.pad_x - chevron.w, cy + math.floor((item.h - chevron.h) / 2))
             end
             cy = cy + item.h
         end
@@ -133,11 +149,29 @@ function Box:free()
         if item.extra_widget then item.extra_widget:free() end
         if item.extra_icon then item.extra_icon:free() end
         if item.chevron_widget then item.chevron_widget:free() end
+        if item.lead_widget then item.lead_widget:free() end
+    end
+    for _name, icon in pairs(self.marks) do
+        icon:free()
     end
 end
 
+local DROPDOWN_METRICS = {
+    font = 18,
+    small_font = 15,
+    pad_x = 27,
+    pad_y = 6,
+    sep_h = 14,
+    row_h = 44,
+    check = 16,
+    lead = 22,
+    lead_gap = 17,
+    trail_gap = 20,
+}
+
 local Dropdown = InputContainer:extend{
     buttons = nil,
+    metrics = nil,
     anchor_right = nil,
     anchor_top = nil,
     notch_x = nil,
@@ -161,6 +195,11 @@ local function flatten(buttons)
                         callback = button.callback,
                         hold_callback = button.hold_callback,
                         checked_func = button.checked_func,
+                        mark = button.mark,
+                        lead_icon = button.lead_icon,
+                        lead_size = button.lead_size,
+                        font_size = button.font_size,
+                        row_h = button.row_h,
                         text_func = button.text_func,
                         small = button.small,
                         heading = button.heading,
@@ -180,16 +219,21 @@ end
 
 function Dropdown:init()
     local items = flatten(self.buttons)
-    local face = U.face("cfont", 18)
-    local pad_x = U(27)
+    local m = {}
+    for key, value in pairs(DROPDOWN_METRICS) do
+        m[key] = self.metrics and self.metrics[key] or value
+    end
+    local face, small_face = U.face("cfont", m.font), U.face("cfont", m.small_font)
+    local pad_x, pad_y, sep_h = U(m.pad_x), U(m.pad_y), U(m.sep_h)
+    local check_size, lead_size, lead_gap = U(m.check), U(m.lead), U(m.lead_gap)
+    local trail_gap = U(m.trail_gap)
     local max_w = 0
-    local small_face = U.face("cfont", 15)
     for _i, item in ipairs(items) do
         if not item.separator then
             local compact = item.small or item.heading
             item.widget = TextWidget:new{
                 text = item.text,
-                face = compact and small_face or face,
+                face = item.font_size and U.face("cfont", item.font_size) or compact and small_face or face,
                 bold = item.heading,
                 fgcolor = item.heading and Gray.secondary
                     or item.enabled and Blitbuffer.COLOR_BLACK or Gray.inactive,
@@ -203,7 +247,18 @@ function Dropdown:init()
                     alpha = true,
                 }
             end
-            local extra_w = 0
+            local extra_w = item.mark and check_size + trail_gap or 0
+            if item.lead_icon then
+                local size = item.lead_size and U(item.lead_size) or lead_size
+                item.lead_widget = ImageWidget:new{
+                    original_in_nightmode = false,
+                    file = DROPDOWN_ICONS .. "/" .. item.lead_icon,
+                    width = size,
+                    height = size,
+                    alpha = true,
+                }
+                extra_w = extra_w + lead_size + lead_gap
+            end
             if item.chevron then
                 item.chevron_widget = ImageWidget:new{
                     original_in_nightmode = false,
@@ -212,11 +267,11 @@ function Dropdown:init()
                     height = U(15.7),
                     alpha = true,
                 }
-                extra_w = item.chevron_widget:getSize().w + U(20)
+                extra_w = extra_w + item.chevron_widget:getSize().w + trail_gap
             end
             if item.extra then
                 item.extra_widget = TextWidget:new{ text = item.extra.text, face = small_face }
-                extra_w = item.extra_widget:getSize().w + U(20)
+                extra_w = extra_w + item.extra_widget:getSize().w + trail_gap
                 if item.extra.icon then
                     item.extra_icon = ImageWidget:new{
                         original_in_nightmode = false,
@@ -234,43 +289,52 @@ function Dropdown:init()
         end
     end
     local border = U(1.5)
-    local check_size = U(16)
     local has_checks = false
     for _i, item in ipairs(items) do
-        if item.checked_func then has_checks = true end
+        if item.checked_func and not item.mark then has_checks = true end
     end
     if has_checks then
         max_w = max_w + check_size + U(10)
     end
-    local pad_y = U(6)
-    local sep_h = U(14)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-    local count, seps, smalls = 0, 0, 0
+    local row_h = U(m.row_h)
+    local small_h = math.floor(row_h * 0.6)
+    local seps, rows_h = 0, 0
     for _i, item in ipairs(items) do
-        if item.separator then seps = seps + 1
-        elseif item.small or item.heading then smalls = smalls + 1
-        else count = count + 1 end
+        if item.separator then
+            seps = seps + 1
+        else
+            item.h = item.row_h and U(item.row_h) or (item.small or item.heading) and small_h or row_h
+            rows_h = rows_h + item.h
+        end
     end
     local bottom = self.max_bottom or screen_h - U(20)
     local top = self.fit and math.min(self.anchor_top, U(70)) or self.anchor_top
     local available = bottom - top - 2 * (border + pad_y) - seps * sep_h
-    local item_h = math.min(U(44), math.floor(available / math.max(1, count + smalls * 0.6)))
-    local small_h = math.floor(item_h * 0.6)
-    for _i, item in ipairs(items) do
-        item.h = (item.small or item.heading) and small_h or item_h
+    if rows_h > available then
+        local fit = available / rows_h
+        rows_h = 0
+        for _i, item in ipairs(items) do
+            if not item.separator then
+                item.h = math.floor(item.h * fit)
+                rows_h = rows_h + item.h
+            end
+        end
     end
     local width = math.min(screen_w - 2 * U(21.27), math.max(self.min_width or math.floor(screen_w * 0.4), max_w + 2 * pad_x + 2 * border))
-    local height = 2 * (border + pad_y) + count * item_h + smalls * small_h + seps * sep_h
+    local height = 2 * (border + pad_y) + rows_h + seps * sep_h
     self.box = Box:new{
         items = items,
         width = width,
         height = height,
-        item_h = item_h,
         sep_h = sep_h,
         pad_x = pad_x,
         pad_y = pad_y,
         border = border,
         check_size = check_size,
+        marks = {},
+        lead_size = lead_size,
+        lead_gap = lead_gap,
     }
     self.box_x = self.anchor_left or (self.anchor_right - width)
     self.box_y = self.anchor_top
@@ -362,6 +426,7 @@ end
 function Dropdown:onCloseWidget()
     if self.on_close then self.on_close() end
     local region = self:region()
+    self.box:free()
     UIManager:setDirty("all", function()
         return "ui", region
     end)
@@ -397,6 +462,7 @@ local Pill = Widget:extend{
     width = nil,
     height = nil,
     filled = false,
+    color = nil,
 }
 
 function Pill:getSize()
@@ -408,7 +474,7 @@ function Pill:paintTo(bb, x, y)
     if self.filled then
         bb:paintRoundedRect(x, y, self.width, self.height, Blitbuffer.COLOR_BLACK, radius)
     else
-        bb:paintBorder(x, y, self.width, self.height, U.ceil(1), Blitbuffer.COLOR_BLACK, radius, true)
+        bb:paintBorder(x, y, self.width, self.height, U.ceil(1), self.color or Blitbuffer.COLOR_BLACK, radius, true)
     end
 end
 
@@ -534,7 +600,7 @@ local function searchBar(menu, w, h, geo, on_submit, hint)
     menu._kcui_search_prefill = nil
     local input = InputText:new{
         text = prefill,
-        hint = hint or _("Search KOReader"),
+        hint = hint or Common.Names.searchLabel(),
         face = U.face("cfont", 18),
         width = pill_x + pill_w - U(20) - input_x,
         bordersize = 0,
@@ -624,12 +690,12 @@ function Toolbar.new(menu, w)
     local filter = icon("adjust.svg", U(24), U(24))
     local selecting = fm.selected_files ~= nil
     local plus_size = U(26.4)
-    local plus = icon(selecting and "check.svg" or "Add.svg", plus_size, plus_size)
+    local plus = icon(selecting and "check.svg" or "add.svg", plus_size, plus_size)
     local plus_inset = math.floor(plus_size * 0.125)
     local sort = icon("sort.svg", U(24), U(24))
     local glass = icon("search.svg", U(17), U(17))
     local search = icon("search.svg", U(19), U(19))
-    local label = TextWidget:new{ text = _("Search KOReader"), face = U.face("cfont", 18) }
+    local label = TextWidget:new{ text = Common.Names.searchLabel(), face = U.face("cfont", 18) }
 
     local filter_x = pad
     local sort_x = w - pad - sort:getSize().w
@@ -759,7 +825,7 @@ function Toolbar.new(menu, w)
     return bar
 end
 
-function Toolbar.present(fn, anchor, skip)
+function Toolbar.present(fn, anchor, skip, arrange)
     local captured
     local orig_show = UIManager.show
     UIManager.show = function(um, widget, ...)
@@ -771,7 +837,7 @@ function Toolbar.present(fn, anchor, skip)
     end
     local ok, err = pcall(fn)
     UIManager.show = orig_show
-    if not ok then error(err) end
+    if not ok then error(err, 0) end
     if not captured then return end
     captured.onCloseWidget = function() end
     local dropdown
@@ -784,8 +850,12 @@ function Toolbar.present(fn, anchor, skip)
             UIManager:close(dropdown)
         end
     end
+    local rows, metrics = captured.buttons or {}, nil
+    if arrange then
+        rows, metrics = arrange(rows)
+    end
     local buttons = {}
-    for _i, row in ipairs(captured.buttons or {}) do
+    for _i, row in ipairs(rows) do
         local new_row = {}
         for _i, button in ipairs(row) do
             if skip and skip(button) then goto continue end
@@ -806,6 +876,7 @@ function Toolbar.present(fn, anchor, skip)
     end
     dropdown = Dropdown:new{
         buttons = buttons,
+        metrics = metrics,
         anchor_left = anchor.left,
         anchor_right = anchor.right,
         anchor_top = anchor.top,
@@ -936,37 +1007,45 @@ function Toolbar.build(menu, w)
     return Toolbar.history(menu, w)
 end
 
-function Toolbar.titleHeader(w, title, count, on_back, on_plus, on_more)
+function Toolbar.titleHeader(w, title, count, on_back, on_plus, on_more, more_icon, plus_icon)
     local h = U(Toolbar.BACK_ROW_HEIGHT)
     local pad = U(21.27)
     local icon = U(Toolbar.BACK_ICON)
     local gap = U(27.2)
-    local plus_size = U(26.4)
-    local plus_inset = math.floor(plus_size * 0.125)
-    local more_size = U(30)
-    local more_inset = math.floor(more_size * 0.165)
+    local plus_size = plus_icon and U(24) or U(26.4)
+    local plus_inset = plus_icon and 0 or math.floor(plus_size * 0.125)
+    local more_size = more_icon and U(24) or U(30)
+    local more_inset = more_icon and 0 or math.floor(more_size * 0.165)
     local more_x = w - pad - more_size + more_inset
     local plus_right = on_more and (more_x + more_inset - U(28.5)) or (w - pad)
     local plus_x = plus_right - plus_size + plus_inset
-    local label = TextWidget:new{
-        text = count and count > 0 and T(_.ngettext("(%1 item)", "(%1 items)", count), count) or "",
-        face = U.face("cfont", 15),
-        fgcolor = Gray.secondary,
-    }
+    local labelled = type(count) == "string" or (count ~= nil and count > 0)
     local arrow_w = on_back and icon + gap or 0
+    local room = (on_plus and plus_x or plus_right + plus_inset) - pad - arrow_w - U(20)
     local name = TextWidget:new{
         text = title,
         face = U.face("cfont", 18),
         bold = true,
-        max_width = plus_x - pad - arrow_w - U(9.5) - label:getSize().w - U(20),
+        max_width = room,
     }
+    local label_room = room - U(9.5) - math.min(name:getSize().w, math.floor(room * 0.6))
+    labelled = labelled and label_room >= U(40)
+    local label = TextWidget:new{
+        text = type(count) == "string" and count or labelled and T(_.ngettext("(%1 item)", "(%1 items)", count), count) or "",
+        face = U.face("cfont", 15),
+        fgcolor = Gray.secondary,
+        max_width = math.max(1, label_room),
+    }
+    if labelled then
+        name:setMaxWidth(room - U(9.5) - label:getSize().w)
+    end
     local group = HorizontalGroup:new{ align = "center" }
     if on_back then
         table.insert(group, ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/../arrow-left.svg", width = icon, height = icon, alpha = true })
         table.insert(group, HorizontalSpan:new{ width = gap })
     end
     table.insert(group, name)
-    if count and count > 0 then
+    if labelled then
         table.insert(group, HorizontalSpan:new{ width = U(9.5) })
         table.insert(group, label)
     end
@@ -984,12 +1063,12 @@ function Toolbar.titleHeader(w, title, count, on_back, on_plus, on_more)
         },
     }
     if on_plus then
-        local plus = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/Add.svg", width = plus_size, height = plus_size, alpha = true }
+        local plus = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/" .. (plus_icon or "add.svg"), width = plus_size, height = plus_size, alpha = true }
         plus.overlap_offset = { plus_x, center_y - math.floor(plus_size / 2) }
         table.insert(layout, plus)
     end
     if on_more then
-        local more = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/menu.svg", width = more_size, height = more_size, alpha = true }
+        local more = ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/" .. (more_icon or "menu.svg"), width = more_size, height = more_size, alpha = true }
         more.overlap_offset = { more_x, center_y - math.floor(more_size / 2) }
         table.insert(layout, more)
     end
@@ -1026,8 +1105,35 @@ function Toolbar.actionBar(w, actions)
     local top, button_h = U(14), U(48.5)
     local h = top + button_h + U(14)
     local face = U.face("cfont", 17)
-    local icon_size = U(20)
-    local button_w = math.floor((w - 2 * pad - (#actions - 1) * gap) / #actions)
+    local icon_size, icon_gap, inner = U(20), U(10), U(16)
+    local compact, wide, needed = 0, 0, 0
+    local labels = {}
+    for i, action in ipairs(actions) do
+        if action.compact then
+            compact = compact + 1
+        else
+            wide = wide + 1
+        end
+        if action.text then
+            labels[i] = TextWidget:new{
+                text = action.text,
+                face = face,
+                bold = true,
+                fgcolor = action.primary and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
+            }
+            needed = math.max(needed, icon_size + icon_gap + labels[i]:getSize().w + 2 * inner)
+        end
+    end
+    local function wideWidth(compact_w)
+        return wide > 0 and math.floor((w - 2 * pad - (#actions - 1) * gap - compact * compact_w) / wide) or 0
+    end
+    local compact_w = button_h + U(24)
+    local wide_w = wideWidth(compact_w)
+    if wide_w < needed and compact > 0 then
+        compact_w = button_h
+        wide_w = wideWidth(compact_w)
+    end
+    local show_icon = wide_w >= needed
     local layout = OverlapGroup:new{
         dimen = Geom:new{ w = w, h = h },
         LineWidget:new{
@@ -1035,31 +1141,44 @@ function Toolbar.actionBar(w, actions)
             background = Gray.divider,
         },
     }
+    local spans = {}
+    local x = pad
     for i, action in ipairs(actions) do
-        local x = pad + (i - 1) * (button_w + gap)
-        local pill = Pill:new{ width = button_w, height = button_h, filled = action.primary }
+        local button_w = action.compact and compact_w or wide_w
+        local pill = Pill:new{
+            width = button_w,
+            height = button_h,
+            filled = action.primary,
+            color = action.disabled and Gray.large_secondary or nil,
+        }
         pill.overlap_offset = { x, top }
-        local content = HorizontalGroup:new{
-            align = "center",
-            ImageWidget:new{
+        local label = labels[i]
+        local content = HorizontalGroup:new{ align = "center" }
+        if show_icon or not label then
+            table.insert(content, ImageWidget:new{
                 original_in_nightmode = false,
                 file = ICONS .. "/" .. action.icon,
                 width = icon_size,
                 height = icon_size,
                 alpha = true,
-            },
-            HorizontalSpan:new{ width = U(10) },
-            TextWidget:new{
-                text = action.text,
-                face = face,
-                bold = true,
-                fgcolor = action.primary and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
-            },
-        }
+            })
+        end
+        if label then
+            label:setMaxWidth(math.max(1, button_w - (show_icon and 2 * inner + icon_size + icon_gap or 2 * U(10))))
+            if show_icon then
+                table.insert(content, HorizontalSpan:new{ width = icon_gap })
+            end
+            table.insert(content, label)
+        end
         local size = content:getSize()
         content.overlap_offset = { x + math.floor((button_w - size.w) / 2), top + math.floor((button_h - size.h) / 2) }
         table.insert(layout, pill)
         table.insert(layout, content)
+        spans[i] = {
+            left = i == 1 and 0 or x - math.floor(gap / 2),
+            right = x + button_w + (i == #actions and pad or math.ceil(gap / 2)),
+        }
+        x = x + button_w + gap
     end
     local bar
     bar = InputContainer:new{
@@ -1075,9 +1194,15 @@ function Toolbar.actionBar(w, actions)
         },
     }
     function bar:onTapAction(_ev, ges)
-        local x = ges.pos.x - self.dimen.x - pad + math.floor(gap / 2)
-        local index = math.max(1, math.min(#actions, math.floor(x / (button_w + gap)) + 1))
-        actions[index].callback()
+        local tap_x = ges.pos.x - self.dimen.x
+        for i, action in ipairs(actions) do
+            if tap_x >= spans[i].left and tap_x < spans[i].right then
+                if not action.disabled then
+                    action.callback()
+                end
+                break
+            end
+        end
         return true
     end
     return bar

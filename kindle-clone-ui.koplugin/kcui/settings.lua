@@ -154,13 +154,22 @@ local function quickItems(ui)
     for _i, id in ipairs(Quick.chosen(ui)) do
         chosen[id] = true
     end
+    local last = {}
+    for _i, id in ipairs(Quick.LAST) do
+        last[id] = true
+    end
     local order = Quick.menuOrder(ui)
-    for _i, checked in ipairs({ true, false }) do
-        for _j, entry in ipairs(order) do
-            if (chosen[entry.id] == true) == checked then
+    local function add(keep)
+        for _i, entry in ipairs(order) do
+            if keep(entry.id) then
                 table.insert(items, toggleItem(ui, entry.id, BUTTON_NAMES[entry.id]))
             end
         end
+    end
+    add(function(id) return chosen[id] and not last[id] end)
+    add(function(id) return not chosen[id] and not last[id] end)
+    for _i, id in ipairs(Quick.LAST) do
+        add(function(entry_id) return entry_id == id end)
     end
     items[#items].separator = true
     table.insert(items, shortcutMenu(ui, _("Folder shortcuts"), Quick.FOLDER, folderItems))

@@ -32,14 +32,14 @@ function BookMenu.item(role, button)
     return button
 end
 
-function BookMenu.statusRows(row, on_current, font_size)
+function BookMenu.statusRows(row, on_current, text_size)
     local rows = { { { text = _("Reading status"), heading = true, row_h = 26 } } }
     for i, button in ipairs(row) do
         local current = button.enabled == false
         table.insert(rows, { {
             text = BookList.getBookStatusString(STATUSES[i], false, true),
             mark = "radio",
-            font_size = font_size,
+            text_size = text_size,
             checked_func = function() return current end,
             callback = current and on_current or button.callback,
         } })

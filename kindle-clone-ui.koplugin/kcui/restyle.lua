@@ -565,7 +565,7 @@ local TITLES = {
     ["appbar.typeset"] = _("Typeset"),
     ["appbar.settings"] = _("Config"),
     ["appbar.tools"] = _("Tools"),
-    ["appbar.search"] = _("Exploration"),
+    ["appbar.search"] = _("Explore"),
     ["appbar.menu"] = _("Navigate"),
 }
 

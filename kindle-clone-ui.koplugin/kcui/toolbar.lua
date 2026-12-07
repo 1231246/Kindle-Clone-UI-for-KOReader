@@ -198,7 +198,7 @@ local function flatten(buttons)
                         mark = button.mark,
                         lead_icon = button.lead_icon,
                         lead_size = button.lead_size,
-                        font_size = button.font_size,
+                        text_size = button.text_size,
                         row_h = button.row_h,
                         text_func = button.text_func,
                         small = button.small,
@@ -233,7 +233,7 @@ function Dropdown:init()
             local compact = item.small or item.heading
             item.widget = TextWidget:new{
                 text = item.text,
-                face = item.font_size and U.face("cfont", item.font_size) or compact and small_face or face,
+                face = item.text_size and U.face("cfont", item.text_size) or compact and small_face or face,
                 bold = item.heading,
                 fgcolor = item.heading and Gray.secondary
                     or item.enabled and Blitbuffer.COLOR_BLACK or Gray.inactive,

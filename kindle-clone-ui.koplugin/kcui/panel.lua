@@ -999,6 +999,7 @@ local QUICK_LAST = { "sleep", "exit" }
 local Quick = {
     MAX = 8,
     REQUIRED = "settings",
+    LAST = QUICK_LAST,
     KEYS = { QUICK_BUTTONS },
     FOLDER = "folder:",
     COLLECTION = "collection:",
@@ -1396,10 +1397,8 @@ end
 function Quick.defaults(ui)
     local transfer = Quick.supported(by_id.localsend, ui) and "localsend"
         or Quick.supported(by_id.calibre, ui) and "calibre"
-    if not transfer then
-        return { "orientation", "statistics", "dark_mode", "settings" }
-    end
-    return { "orientation", transfer, "dark_mode", "settings", "bookmarks", "statistics", "dictionary", "exit" }
+        or "collections"
+    return { "orientation", transfer, "dark_mode", "settings" }
 end
 
 local function lastIndex(id)
@@ -2017,12 +2016,23 @@ function Panel:onCloseWidget()
     end)
 end
 
+local function toolsTab(menu)
+    if menu.tab_item_table == nil then
+        menu:setUpdateItemTable()
+    end
+    for index, tab in ipairs(menu.tab_item_table) do
+        if tab.icon == "appbar.tools" then
+            return index
+        end
+    end
+end
+
 function Panel.showQuick(ui)
     UIManager:show(Panel:new{
         ui = ui,
         kind = "quick",
         on_settings = function()
-            ui.menu:onShowMenu()
+            ui.menu:onShowMenu(toolsTab(ui.menu))
         end,
     })
 end
@@ -2052,7 +2062,7 @@ function Panel.install()
             kind = "quick",
             on_settings = function()
                 menu._kcui_bypass = true
-                orig_fm_show(menu, tab_index)
+                orig_fm_show(menu, tab_index or toolsTab(menu))
                 menu._kcui_bypass = nil
             end,
         })

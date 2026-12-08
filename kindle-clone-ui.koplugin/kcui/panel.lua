@@ -1196,6 +1196,11 @@ local function hitsAction(action, pos)
 end
 
 local function rotationTile(panel)
+    local function dismissPanel()
+        if UIManager:isWidgetShown(panel) then
+            UIManager:close(panel)
+        end
+    end
     local function choose(action)
         Rotation.setLocked(true)
         local size = panel.action_size
@@ -1209,7 +1214,7 @@ local function rotationTile(panel)
                 UIManager:broadcastEvent(Event:new("SetRotationMode", mode))
             end,
             on_button = function()
-                Rotation.unlock(function() UIManager:close(panel) end)
+                Rotation.unlock(dismissPanel)
                 panel:refreshActions()
             end,
         }
@@ -1219,8 +1224,8 @@ local function rotationTile(panel)
         label = _("Rotation Lock"),
         toggle = true,
         run = function(action)
-            if Rotation.locked() then
-                Rotation.unlock(function() UIManager:close(panel) end)
+            if Rotation.locked() and Device:hasGSensor() then
+                Rotation.unlock(dismissPanel)
             else
                 choose(action)
             end

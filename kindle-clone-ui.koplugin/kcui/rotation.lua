@@ -6,6 +6,7 @@ local GestureRange = require("ui/gesturerange")
 local IconWidget = require("ui/widget/iconwidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local UIManager = require("ui/uimanager")
+local time = require("ui/time")
 local Common = require("kcui/common")
 local Screen = Device.screen
 local Gray = Common.Gray
@@ -30,19 +31,65 @@ local ICONS = {
 
 local SENSOR_MODELS = { KindleOasis = true, KindleOasis2 = true, KindleOasis3 = true }
 local SENSOR_UP = { U = UPRIGHT, R = CLOCKWISE, D = UPSIDE_DOWN, L = COUNTER_CLOCKWISE }
+local SENSOR_BUDGET = 300
+
+local sensor_handle
+local sensor_shared
+local sensor_off
 
 local function landscape(mode)
     return mode == CLOCKWISE or mode == COUNTER_CLOCKWISE
 end
 
+local function sensorHandle()
+    if sensor_off then return end
+    if sensor_handle then return sensor_handle end
+    local powerd = Device.powerd
+    if powerd and powerd.lipc_handle then
+        sensor_handle = powerd.lipc_handle
+        sensor_shared = true
+        return sensor_handle
+    end
+    local ok, lipc = pcall(require, "liblipclua")
+    if not ok or type(lipc) ~= "table" then
+        sensor_off = true
+        return
+    end
+    local handle
+    if lipc.open_no_name then
+        local opened, nameless = pcall(lipc.open_no_name)
+        handle = opened and nameless or nil
+    end
+    if not handle then
+        local opened, named = pcall(lipc.init, "com.github.koreader.kcui.rotation")
+        handle = opened and named or nil
+    end
+    if not handle then
+        sensor_off = true
+        return
+    end
+    sensor_handle = handle
+    sensor_shared = false
+    return sensor_handle
+end
+
+local function dropSensor()
+    if sensor_handle and not sensor_shared then
+        pcall(sensor_handle.close, sensor_handle)
+    end
+    sensor_handle = nil
+    sensor_off = true
+end
+
 local function physicallyUp()
     if not SENSOR_MODELS[Device.model] then return end
-    local ok, lipc = pcall(require, "liblipclua")
-    if not ok then return end
-    local opened, handle = pcall(lipc.init, "com.github.koreader.kcui")
-    if not (opened and handle) then return end
+    local handle = sensorHandle()
+    if not handle then return end
+    local start = time.now()
     local read, code = pcall(handle.get_string_property, handle, "com.lab126.winmgr", "accelerometer")
-    handle:close()
+    if not read or time.to_ms(time.since(start)) > SENSOR_BUDGET then
+        dropSensor()
+    end
     return read and SENSOR_UP[code] or nil
 end
 
@@ -92,7 +139,7 @@ end
 
 function Rotation.unlock(before)
     Rotation.setLocked(false)
-    settle(before)
+    UIManager:tickAfterNext(function() settle(before) end)
 end
 
 function Rotation.leaveBook()
